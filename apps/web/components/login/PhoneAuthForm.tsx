@@ -17,6 +17,7 @@ import {
   TurnstileWidget,
 } from "@/components/auth/TurnstileWidget";
 import { Spinner } from "@/components/ui/Spinner";
+import { recordSecurityEvent } from "@/lib/security-events";
 
 type Channel = "email" | "phone";
 type Step = "identity" | "otp";
@@ -175,10 +176,16 @@ export function PhoneAuthForm() {
       setBusy(false);
 
       if (verifyError) {
+        void recordSecurityEvent({
+          eventType: "AUTH_FAIL",
+          channel: "email",
+          reason: "otp_verify_failed",
+        });
         setError(verifyError.message);
         return;
       }
 
+      void recordSecurityEvent({ eventType: "AUTH_LOGIN", channel: "email" });
       router.replace("/dashboard");
       return;
     }
@@ -198,10 +205,16 @@ export function PhoneAuthForm() {
     setBusy(false);
 
     if (verifyError) {
+      void recordSecurityEvent({
+        eventType: "AUTH_FAIL",
+        channel: "phone",
+        reason: "otp_verify_failed",
+      });
       setError(verifyError.message);
       return;
     }
 
+    void recordSecurityEvent({ eventType: "AUTH_LOGIN", channel: "phone" });
     router.replace("/dashboard");
   }
 
@@ -498,8 +511,9 @@ export function PhoneAuthForm() {
       )}
 
       <p className="text-center text-[11px] leading-relaxed text-zinc-600">
-        By continuing you agree to secure processing of vehicle RC, PUC, and
-        e-challan data for compliance alerts.
+        By continuing you confirm you are 18 or older and agree to secure
+        processing of vehicle RC, PUC, and e-challan data for compliance
+        alerts. Under-18s may not use this Service.
       </p>
     </div>
   );

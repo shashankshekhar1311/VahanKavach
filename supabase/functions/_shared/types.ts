@@ -31,11 +31,23 @@ export interface ContactCompliance {
 
 export interface StandardVehicleCompliance {
   regNumber: string;
+  /** Preferred last-5 for DB storage (core 17-char VIN end). */
   chassisLast5?: string;
+  /**
+   * Last-5 of the full RC chassis string (may include plant/month suffix after
+   * `~`/`*`). Server-only ownership compare; never returned to clients.
+   */
+  chassisAltLast5?: string;
   engineLast5?: string;
   makerModel: string;
   fuelType: FuelType;
   registrationDate: string;
+  /** VAHAN vehicle class (e.g. Motor Car / LMV). */
+  vehicleClass?: string | null;
+  /** Registering RTO / authority. */
+  rto?: string | null;
+  /** RC status from upstream (e.g. ACTIVE). */
+  rcStatus?: string | null;
   puc: {
     isValid: boolean;
     validUpto: string | null;
@@ -66,6 +78,11 @@ export interface ChallanItem {
   status: ChallanProviderStatus;
   evidenceUrl?: string;
   challanPdfUrl?: string;
+  accusedName?: string;
+  state?: string;
+  rto?: string;
+  courtName?: string;
+  courtChallan?: boolean;
 }
 
 export interface IVehicleDataProvider {

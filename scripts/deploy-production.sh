@@ -99,6 +99,10 @@ FUNCTIONS=(
   record-challan-payment
   delete-account
   health
+  ops-agent
+  record-security-event
+  consent-manager-webhook
+  auth-invite-gate
 )
 
 for fn in "${FUNCTIONS[@]}"; do

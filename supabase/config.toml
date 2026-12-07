@@ -533,4 +533,50 @@ entrypoint = "./functions/send-sms-hook/index.ts"
 #   FAST2SMS_API_KEY
 #   SEND_SMS_HOOK_SECRET (optional but recommended: v1,whsec_… from Auth Hooks UI)
 
+# One-shot Surepass RC Full probe (service-role; no app scan credit burn)
+[functions.surepass-probe]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/surepass-probe/index.ts"
+# Secrets: SUREPASS_API_TOKEN, SUREPASS_BASE_URL, SUREPASS_LIVE_ENABLED
+
+# Founder ops agent (service-role Bearer; called by webhooks locally + pg_cron digest)
+[functions.ops-agent]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/ops-agent/index.ts"
+# Secrets:
+#   OPS_AGENT_LLM_API_KEY (optional — slash commands work without it)
+#   OPS_AGENT_LLM_BASE_URL (REQUIRED when API key set — no foreign default)
+#   OPS_AGENT_LLM_MODEL (optional, default gpt-4o-mini)
+#   OPS_PROVIDER_BALANCE_ALERT (optional numeric threshold for digest)
+#   TELEGRAM_BOT_TOKEN / WHATSAPP_* for digest delivery
+
+# Staging-only OTP peek (JWT + own-phone bind + shared secret). Do NOT enable in production.
+[functions.peek-staging-otp]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/peek-staging-otp/index.ts"
+# Secrets: ENVIRONMENT=staging, STAGING_OTP_PEEK_SECRET
+
+# Phase 2: CERT-In AUTH_LOGIN / AUTH_FAIL / AGE_ATTEST from web clients
+[functions.record-security-event]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/record-security-event/index.ts"
+# JWT optional — AUTH_FAIL may be recorded without a session
+
+# Phase 2: Consent Manager withdrawal notify/ack
+[functions.consent-manager-webhook]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/consent-manager-webhook/index.ts"
+# Secrets: CONSENT_MANAGER_WEBHOOK_SECRET
+
+# Phase 2: Before User Created Auth Hook — invite allowlist gate
+[functions.auth-invite-gate]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/auth-invite-gate/index.ts"
+# Secrets: AUTH_HOOK_SECRET (must match Auth Hooks UI)
 

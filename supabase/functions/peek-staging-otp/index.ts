@@ -2,10 +2,11 @@
  * peek-staging-otp — staging-only helper to read mirrored SMS OTP.
  * Body: { phone: "+91..." | "9876543210" }
  *
- * Hard requirements:
- *   - ENVIRONMENT === "staging"
- *   - Header x-staging-otp-secret must match STAGING_OTP_PEEK_SECRET
- *   - Valid Bearer JWT (authenticated user)
+ * Hard requirements (all must pass — no bypass):
+ *   - ENVIRONMENT === "staging" (404 otherwise)
+ *   - STAGING_OTP_PEEK_SECRET configured + header match (timing-safe)
+ *   - Valid Bearer JWT
+ *   - Requested phone MUST equal the authenticated user's Auth phone
  * Never deploy/enable on production.
  */
 
@@ -18,6 +19,13 @@ function timingSafeEqual(a: string, b: string): boolean {
   let out = 0;
   for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return out === 0;
+}
+
+function normalizeInPhone(raw: string): string | null {
+  let phone = raw.replace(/\D/g, '');
+  if (phone.startsWith('91') && phone.length === 12) phone = phone.slice(2);
+  if (phone.length !== 10) return null;
+  return phone;
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -91,13 +99,38 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
+  const authPhone = normalizeInPhone(user.phone ?? '');
+  if (!authPhone) {
+    return jsonResponse(
+      {
+        success: false,
+        error: 'Authenticated user has no phone; cannot peek OTP',
+      } satisfies ApiResponse<never>,
+      403,
+      {},
+      req,
+    );
+  }
+
   const body = (await req.json().catch(() => null)) as { phone?: string } | null;
-  let phone = (body?.phone ?? '').replace(/\D/g, '');
-  if (phone.startsWith('91') && phone.length === 12) phone = phone.slice(2);
-  if (phone.length !== 10) {
+  const requested = normalizeInPhone(body?.phone ?? '');
+  if (!requested) {
     return jsonResponse(
       { success: false, error: 'Invalid phone' } satisfies ApiResponse<never>,
       400,
+      {},
+      req,
+    );
+  }
+
+  // Bind peek to caller identity — no cross-user OTP read.
+  if (!timingSafeEqual(requested, authPhone)) {
+    return jsonResponse(
+      {
+        success: false,
+        error: 'Forbidden: can only peek OTP for your own phone number',
+      } satisfies ApiResponse<never>,
+      403,
       {},
       req,
     );
@@ -110,11 +143,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const { data, error } = await admin
     .from('staging_otp_inbox')
     .select('otp, created_at')
-    .eq('phone', phone)
+    .eq('phone', authPhone)
     .maybeSingle();
 
   if (error) {
-    console.error('peek-staging-otp', error.message);
+    console.error('peek-staging-otp lookup failed');
     return jsonResponse(
       { success: false, error: 'Lookup failed' } satisfies ApiResponse<never>,
       500,

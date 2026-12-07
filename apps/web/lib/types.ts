@@ -29,6 +29,9 @@ export interface Profile {
   telegram_link_token: string | null;
   telegram_username?: string | null;
   signal_number: string | null;
+  /** DPDP Phase 2: attested 18+. */
+  age_attested_adult?: boolean | null;
+  age_attested_at?: string | null;
 }
 
 /** Owner prepaid plan (Kavach Pro ₹399/vehicle/year). */
@@ -62,6 +65,13 @@ export interface Vehicle {
   puc_expiry_date: string | null;
   insurance_expiry_date: string | null;
   fitness_expiry_date: string | null;
+  registration_date?: string | null;
+  insurance_company?: string | null;
+  insurance_policy_number?: string | null;
+  puc_number?: string | null;
+  vehicle_class?: string | null;
+  rto?: string | null;
+  rc_status?: string | null;
   fastag_status: string | null;
   fastag_bank: string | null;
   last_polled_at: string | null;
@@ -73,6 +83,12 @@ export interface Vehicle {
   rc_contact_warning?: boolean | null;
   contact_audit_notified?: boolean | null;
 }
+
+/** Extended on Profile when age attestation columns are present. */
+export type ProfileAgeFields = {
+  age_attested_adult?: boolean | null;
+  age_attested_at?: string | null;
+};
 
 /** DPDP consent audit row (user-readable). */
 export interface ConsentAuditLog {
@@ -97,6 +113,12 @@ export interface Challan {
   evidence_url: string | null;
   status: ChallanStatus;
   payment_ref: string | null;
+  accused_name: string | null;
+  state: string | null;
+  rto: string | null;
+  court_name: string | null;
+  court_challan: boolean | null;
+  challan_pdf_url: string | null;
 }
 
 export interface VehicleWithChallans extends Vehicle {
@@ -111,14 +133,21 @@ export interface SyncVehicleApiResponse {
       regNumber: string;
       makerModel: string;
       fuelType: FuelType;
+      registrationDate?: string;
+      vehicleClass?: string | null;
+      rto?: string | null;
+      rcStatus?: string | null;
       puc: {
         isValid: boolean;
         validUpto: string | null;
         daysRemaining: number;
+        pucNumber?: string;
       };
       insurance: {
         isValid: boolean;
         validUpto: string | null;
+        companyName?: string | null;
+        policyNumber?: string;
       };
       fitness: {
         validUpto: string | null;
@@ -132,6 +161,12 @@ export interface SyncVehicleApiResponse {
       location: string;
       status: string;
       evidenceUrl?: string;
+      challanPdfUrl?: string;
+      accusedName?: string;
+      state?: string;
+      rto?: string;
+      courtName?: string;
+      courtChallan?: boolean;
     }>;
     compliance: {
       isPucExpired: boolean;

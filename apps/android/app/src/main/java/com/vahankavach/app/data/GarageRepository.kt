@@ -6,6 +6,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.postgrest.rpc
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.android.Android
@@ -18,6 +19,8 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlin.random.Random
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 class GarageRepository(private val supabase: SupabaseClient) {
 
@@ -87,9 +90,10 @@ class GarageRepository(private val supabase: SupabaseClient) {
     }
 
     suspend fun releaseVehicle(vehicleId: String) {
-        supabase.from("vehicles").delete {
-            filter { eq("id", vehicleId) }
-        }
+        supabase.rpc(
+            "release_owned_vehicle",
+            buildJsonObject { put("p_vehicle_id", vehicleId) },
+        )
     }
 
     suspend fun syncVehicle(
@@ -97,10 +101,12 @@ class GarageRepository(private val supabase: SupabaseClient) {
         forceRefresh: Boolean = false,
         mode: String? = null,
         chassisLast5: String? = null,
+        consentAccepted: Boolean? = null,
     ): SyncVehicleApiResponse {
         val accessToken = supabase.auth.currentSessionOrNull()?.accessToken
             ?: error("Not signed in")
         val base = BuildConfig.SUPABASE_URL.trimEnd('/')
+        val isClaim = mode == "claim" || !chassisLast5.isNullOrBlank()
         return http.post("$base/functions/v1/sync-vehicle") {
             header("Authorization", "Bearer $accessToken")
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
@@ -111,6 +117,12 @@ class GarageRepository(private val supabase: SupabaseClient) {
                     forceRefresh = forceRefresh,
                     mode = mode,
                     chassisLast5 = chassisLast5,
+                    consentAccepted = if (isClaim) (consentAccepted == true) else null,
+                    consentTextVersion = if (isClaim && consentAccepted == true) {
+                        "v1.0_2026"
+                    } else {
+                        null
+                    },
                 ),
             )
         }.body()

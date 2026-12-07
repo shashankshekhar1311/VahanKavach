@@ -26,6 +26,7 @@ data class GarageUiState(
     val vehicles: List<VehicleWithChallans> = emptyList(),
     val regInput: String = "",
     val chassisInput: String = "",
+    val consentChecked: Boolean = false,
     val banner: String? = null,
     val error: String? = null,
     val channelBusy: Boolean = false,
@@ -50,6 +51,10 @@ class GarageViewModel(
     fun onChassisInputChange(raw: String) {
         val cleaned = raw.uppercase().replace(Regex("[^A-Z0-9]"), "").take(5)
         _state.update { it.copy(chassisInput = cleaned, error = null) }
+    }
+
+    fun onConsentCheckedChange(checked: Boolean) {
+        _state.update { it.copy(consentChecked = checked, error = null) }
     }
 
     fun refresh() {
@@ -89,6 +94,12 @@ class GarageViewModel(
             }
             return
         }
+        if (!_state.value.consentChecked) {
+            _state.update {
+                it.copy(error = "Explicit consent is required before protecting a vehicle.")
+            }
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(protecting = true, error = null, banner = null) }
             try {
@@ -97,6 +108,7 @@ class GarageViewModel(
                     forceRefresh = false,
                     mode = "claim",
                     chassisLast5 = chassis,
+                    consentAccepted = true,
                 )
                 if (!result.success) {
                     throw IllegalStateException(result.error ?: "sync-vehicle failed")
@@ -108,6 +120,7 @@ class GarageViewModel(
                         vehicles = vehicles,
                         regInput = "",
                         chassisInput = "",
+                        consentChecked = false,
                         banner = "Vehicle claimed and protected — compliance synced.",
                     )
                 }

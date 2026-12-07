@@ -220,9 +220,27 @@ export function VehicleCard({
             </div>
           </div>
 
-          {vehicle.fuel_type ? (
+          {(vehicle.fuel_type ||
+            vehicle.vehicle_class ||
+            vehicle.rto ||
+            vehicle.rc_status) && (
             <p className="mt-1.5 text-[11px] uppercase tracking-wide text-zinc-500">
-              {vehicle.fuel_type}
+              {[
+                vehicle.fuel_type,
+                vehicle.vehicle_class,
+                vehicle.rto,
+                vehicle.rc_status &&
+                vehicle.rc_status.toUpperCase() !== "ACTIVE"
+                  ? vehicle.rc_status
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
+          {vehicle.registration_date ? (
+            <p className="mt-1 text-[10px] text-zinc-600">
+              Registered {formatLongDate(vehicle.registration_date)}
             </p>
           ) : null}
         </div>
@@ -282,6 +300,18 @@ export function VehicleCard({
           <p className={`mt-0.5 text-[10px] ${insuranceTone.meta}`}>
             {insuranceUntil ? `Until ${insuranceUntil}` : "Expiry unknown"}
           </p>
+          {vehicle.insurance_company ? (
+            <p
+              className={`mt-1 truncate text-[10px] ${insuranceTone.meta}`}
+              title={
+                vehicle.insurance_policy_number
+                  ? `${vehicle.insurance_company} · ${vehicle.insurance_policy_number}`
+                  : vehicle.insurance_company
+              }
+            >
+              {vehicle.insurance_company}
+            </p>
+          ) : null}
         </div>
 
         <div
@@ -308,6 +338,14 @@ export function VehicleCard({
           <p className={`mt-0.5 text-[10px] ${pucTone.meta}`}>
             {pucUntil ? `Until ${pucUntil}` : "Expiry unknown"}
           </p>
+          {vehicle.puc_number ? (
+            <p
+              className={`mt-1 truncate font-mono text-[10px] ${pucTone.meta}`}
+              title={vehicle.puc_number}
+            >
+              {vehicle.puc_number}
+            </p>
+          ) : null}
         </div>
       </div>
 

@@ -1,5 +1,8 @@
 # VahanKavach Project Rules
 
+## Agent governance
+- DPDP / CERT-In / sovereignty agent rules live in `.cursor/rules/AGENTS.md` (Phase 1 non-regression + Phase 2 backlog). Do not regress closed loopholes.
+
 ## Architecture & Tech Stack
 - Primary Backend & DB: Supabase (PostgreSQL, Supabase Auth, Row Level Security, pg_cron)
 - API Hosting: Supabase Edge Functions (Deno runtime, TypeScript)
@@ -14,3 +17,4 @@
 - Always implement Row Level Security (RLS) policies for user isolation (tenant isolation by `auth.uid()`).
 - Handle all Indian vehicle registration sanitization (strip hyphens/spaces, uppercase, regex validate `^[A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}$`).
 - Return standard JSON responses: `{ success: boolean, data?: any, error?: string }`.
+- Authenticated clients are SELECT-only on `vehicles` / `challans`; mutations go through Edge Functions or approved RPCs.

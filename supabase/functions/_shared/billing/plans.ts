@@ -7,6 +7,8 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
+import { recordOpsEvent } from '../ops/events.ts';
+
 export type SubscriptionTier =
   | 'free'
   | 'adhoc_audit'
@@ -124,6 +126,10 @@ export async function assertLiveSyncAvailable(
   admin: SupabaseClient,
   userId: string,
 ): Promise<void> {
+  // Ensure wallet row first (writable RPC), then read effective tier.
+  const ent = await ensureUserEntitlement(admin, userId);
+  if (ent.scan_credits_balance > 0) return;
+
   const tier = await getEffectiveTier(admin, userId);
   if (
     tier === 'pro_annual' ||
@@ -132,8 +138,6 @@ export async function assertLiveSyncAvailable(
   ) {
     return;
   }
-  const ent = await ensureUserEntitlement(admin, userId);
-  if (ent.scan_credits_balance > 0) return;
   throw new LiveSyncEntitlementError();
 }
 
@@ -211,6 +215,26 @@ export async function markPaymentSuccessful(
   if (!row) {
     throw new Error('mark_payment_successful returned empty');
   }
+  void recordOpsEvent(admin, {
+    eventType: 'order_paid',
+    userId: row.user_id,
+    metadata: {
+      paymentId,
+      tier: row.tier,
+      balance: row.scan_credits_balance,
+      source: 'mark_payment_successful',
+    },
+  });
+  void recordOpsEvent(admin, {
+    eventType: 'credits_granted',
+    userId: row.user_id,
+    metadata: {
+      paymentId,
+      tier: row.tier,
+      balance: row.scan_credits_balance,
+      source: 'mark_payment_successful',
+    },
+  });
   return row;
 }
 
@@ -234,5 +258,27 @@ export async function grantPlanPurchase(
   if (!row) {
     throw new Error('grant_plan_purchase returned empty');
   }
+  void recordOpsEvent(admin, {
+    eventType: 'order_paid',
+    userId,
+    metadata: {
+      tier,
+      vehicleQty,
+      paymentId: paymentId ?? null,
+      balance: row.scan_credits_balance,
+      source: 'grant_plan_purchase',
+    },
+  });
+  void recordOpsEvent(admin, {
+    eventType: 'credits_granted',
+    userId,
+    metadata: {
+      tier,
+      vehicleQty,
+      creditsGranted: tier === 'adhoc_audit' ? vehicleQty : 0,
+      balance: row.scan_credits_balance,
+      source: 'grant_plan_purchase',
+    },
+  });
   return row;
 }

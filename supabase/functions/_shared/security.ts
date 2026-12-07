@@ -34,11 +34,16 @@ export const SECURITY_HEADERS: Record<string, string> = {
 
 export type AuditEventType =
   | 'AUTH_LOGIN'
+  | 'AUTH_FAIL'
   | 'VEHICLE_LOOKUP'
   | 'CHALLAN_QUERY'
   | 'PAYMENT_ATTEMPT'
   | 'ACCOUNT_DELETE'
-  | 'RATE_LIMITED';
+  | 'RATE_LIMITED'
+  | 'CONSENT_GRANT'
+  | 'CONSENT_WITHDRAW'
+  | 'ERASURE_REQUEST'
+  | 'AGE_ATTEST';
 
 export class SecurityValidationError extends Error {
   readonly status = 400;
@@ -226,13 +231,24 @@ export function userAgentFromRequest(req: Request): string | null {
   return ua.slice(0, 512);
 }
 
-/** Redact sensitive keys before persisting audit payloads. */
+function scrubAuditString(value: string): string {
+  return value
+    .replace(
+      /\b[A-Z]{2}[ -]?[0-9]{1,2}[ -]?[A-Z]{0,3}[ -]?[0-9]{4}\b/gi,
+      '[PLATE]',
+    )
+    .replace(/\+?91[6-9]\d{9}\b/g, '[PHONE]')
+    .replace(/\b[6-9]\d{9}\b/g, '[PHONE]');
+}
+
+/** Redact sensitive keys + PII values before persisting audit payloads. */
 export function redactAuditPayload(
   payload: Record<string, unknown>,
 ): Record<string, unknown> {
   const blocked = new Set([
     'chassislast5',
     'chassis_last_5',
+    'chassissubmitted',
     'password',
     'token',
     'authorization',
@@ -240,18 +256,45 @@ export function redactAuditPayload(
     'signature',
     'razorpay_signature',
     'keysecret',
+    'otp',
+    'phone',
+    'phonenumber',
+    'phone_number',
+    'regnumber',
+    'reg_number',
   ]);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(payload)) {
-    if (blocked.has(k.toLowerCase().replace(/[^a-z0-9_]/g, ''))) {
+    const norm = k.toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (blocked.has(norm)) {
       out[k] = '[REDACTED]';
     } else if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
       out[k] = redactAuditPayload(v as Record<string, unknown>);
+    } else if (typeof v === 'string') {
+      out[k] = scrubAuditString(v);
+    } else if (Array.isArray(v)) {
+      out[k] = v.map((item) =>
+        typeof item === 'string'
+          ? scrubAuditString(item)
+          : item !== null && typeof item === 'object'
+          ? redactAuditPayload(item as Record<string, unknown>)
+          : item
+      );
     } else {
       out[k] = v;
     }
   }
   return out;
+}
+
+/** Non-reversible plate correlator for ops (not raw reg). */
+export async function plateAuditHash(regNumber: string): Promise<string> {
+  const data = new TextEncoder().encode(regNumber.trim().toUpperCase());
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 16);
 }
 
 export async function writeAuditLog(

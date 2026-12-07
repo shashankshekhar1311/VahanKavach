@@ -41,6 +41,9 @@ const FIXTURES: Record<
       makerModel: 'Maruti Suzuki Baleno',
       fuelType: 'PETROL',
       registrationDate: '2019-06-15',
+      vehicleClass: 'Motor Car(LMV)',
+      rto: 'KA01 Bangalore Central',
+      rcStatus: 'ACTIVE',
       puc: {
         isValid: true,
         validUpto: isoDaysFromNow(180),

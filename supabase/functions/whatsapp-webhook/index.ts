@@ -36,6 +36,8 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
+import { handleOpsQuery } from '../_shared/ops/agent.ts';
+import { isOpsAdminPhone } from '../_shared/ops/allowlist.ts';
 import {
   markMessageAsRead,
   sendInteractiveButtons,
@@ -349,6 +351,25 @@ async function handleInboundMessage(
     await markMessageAsRead(msg.messageId);
   } catch (err) {
     console.warn('markMessageAsRead failed', err);
+  }
+
+  // Founder ops agent — hard allowlist before customer compliance bot.
+  if (await isOpsAdminPhone(supabase, phoneE164)) {
+    const opsText =
+      msg.textBody?.trim() ||
+      (msg.interactiveId ? String(msg.interactiveId) : '') ||
+      'help';
+    try {
+      const reply = await handleOpsQuery(supabase, opsText);
+      await sendTextMessage(phoneE164, reply);
+    } catch (err) {
+      console.error('ops agent whatsapp failed', err);
+      await sendTextMessage(
+        phoneE164,
+        'Ops agent error. Try /ops or /help.',
+      );
+    }
+    return;
   }
 
   const intent = resolveIntent(msg);

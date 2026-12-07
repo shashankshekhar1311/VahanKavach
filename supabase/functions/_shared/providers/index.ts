@@ -90,6 +90,8 @@ export {
   CircuitOpenError,
   maskSecrets,
   probeUpstreamLatency,
+  resetCircuit,
   safeLog,
+  tripCircuit,
   withRetryAndCircuit,
 } from './resilience.ts';

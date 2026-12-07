@@ -83,12 +83,31 @@ export class SetuProvider implements IVehicleDataProvider {
         }`.trim(),
         fuelType: normalizeFuel(String(data.fuelType ?? data.fuel_type ?? '')),
         registrationDate: String(data.registrationDate ?? data.regn_dt ?? ''),
+        vehicleClass:
+          String(data.vehicleClass ?? data.vehicle_class ?? data.class ?? '')
+            .trim() || null,
+        rto:
+          String(
+            data.rto ??
+              data.registered_at_rto ??
+              data.registering_authority ??
+              data.office_name ??
+              '',
+          ).trim() || null,
+        rcStatus:
+          String(data.rcStatus ?? data.rc_status ?? data.status ?? '').trim() ||
+          null,
         puc: {
           isValid: daysRemaining > 0,
           validUpto: pucDate && !Number.isNaN(pucDate.getTime())
             ? pucDate.toISOString()
             : null,
           daysRemaining: Math.max(0, daysRemaining),
+          pucNumber: data.pucNumber
+            ? String(data.pucNumber)
+            : data.pucc_number
+            ? String(data.pucc_number)
+            : undefined,
         },
         insurance: {
           isValid: data.insuranceValidUpto
@@ -100,6 +119,11 @@ export class SetuProvider implements IVehicleDataProvider {
           companyName: data.insuranceCompany
             ? String(data.insuranceCompany)
             : null,
+          policyNumber: data.insurancePolicyNumber
+            ? String(data.insurancePolicyNumber)
+            : data.insurance_policy_number
+            ? String(data.insurance_policy_number)
+            : undefined,
         },
         fitness: {
           validUpto: data.fitnessValidUpto

@@ -1,8 +1,8 @@
 /**
  * delete-account — DPDP Act 2023 right to erasure (self-serve).
  *
- * Authenticates the caller JWT, purges application data, then deletes
- * auth.users via the Admin API (cascades public.profiles).
+ * Authenticates the caller JWT, purges application data (including orphan RC
+ * cache + staging OTP + audit/ops PII redaction), then deletes auth.users.
  *
  * Body: { confirm: "DELETE" }
  */
@@ -17,7 +17,6 @@ import {
   writeAuditLog,
 } from '../_shared/security.ts';
 import type { ApiResponse } from '../_shared/types.ts';
-
 
 const RequestSchema = z.object({
   confirm: z.literal('DELETE'),
@@ -86,13 +85,30 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     await writeAuditLog(admin, {
       userId: user.id,
+      eventType: 'ERASURE_REQUEST',
+      ipAddress: clientIpFromRequest(req),
+      userAgent: userAgentFromRequest(req),
+      requestPayload: { confirm: 'DELETE' },
+    });
+    await writeAuditLog(admin, {
+      userId: user.id,
       eventType: 'ACCOUNT_DELETE',
       ipAddress: clientIpFromRequest(req),
       userAgent: userAgentFromRequest(req),
       requestPayload: { confirm: 'DELETE' },
     });
 
-    await eraseUserData(admin, user.id);
+    // Orphans + consent archive + audit/ops redaction BEFORE owned-row deletes.
+    // Live consent_audit_logs rows are deleted after archive; consent_audit_archive,
+    // consent_purpose_grants (withdrawn), and consent_withdrawal_events are retained.
+    const { error: orphanError } = await admin.rpc('erase_user_orphans', {
+      p_user_id: user.id,
+    });
+    if (orphanError) {
+      throw new Error(`erase_user_orphans failed: ${orphanError.message}`);
+    }
+
+    await eraseUserData(admin, user.id, user.phone ?? null);
 
     const { error: deleteAuthError } = await admin.auth.admin.deleteUser(user.id);
     if (deleteAuthError) {
@@ -123,12 +139,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
 });
 
 /**
- * Order matters: child rows first where FKs do not cascade from auth.users,
- * then profile-scoped tables. vehicles cascade → challans, entitlements,
- * consent_audit_logs (by vehicle_id).
+ * Owned-row purge. Consent already archived + withdrawn by erase_user_orphans.
+ * vehicles → challans cascade. auth.users delete cascades remaining FKs.
  */
-async function eraseUserData(admin: SupabaseClient, userId: string): Promise<void> {
-  const steps: Array<{ label: string; run: () => PromiseLike<{ error: { message: string } | null }> }> = [
+async function eraseUserData(
+  admin: SupabaseClient,
+  userId: string,
+  phone: string | null,
+): Promise<void> {
+  const steps: Array<{
+    label: string;
+    run: () => PromiseLike<{ error: { message: string } | null }>;
+  }> = [
     {
       label: 'consent_audit_logs',
       run: () => admin.from('consent_audit_logs').delete().eq('user_id', userId),
@@ -136,6 +158,10 @@ async function eraseUserData(admin: SupabaseClient, userId: string): Promise<voi
     {
       label: 'vehicle_claim_attempts',
       run: () => admin.from('vehicle_claim_attempts').delete().eq('user_id', userId),
+    },
+    {
+      label: 'vehicle_lookups',
+      run: () => admin.from('vehicle_lookups').delete().eq('user_id', userId),
     },
     {
       label: 'payment_attempts',
@@ -154,11 +180,25 @@ async function eraseUserData(admin: SupabaseClient, userId: string): Promise<voi
       run: () => admin.from('subscriptions').delete().eq('user_id', userId),
     },
     {
-      // Clears Telegram / WhatsApp / Signal notification linkage (preferred_channel etc.)
       label: 'profiles',
       run: () => admin.from('profiles').delete().eq('id', userId),
     },
   ];
+
+  if (phone) {
+    const digits = phone.replace(/\D/g, '');
+    const local = digits.length === 12 && digits.startsWith('91')
+      ? digits.slice(2)
+      : digits.slice(-10);
+    steps.unshift({
+      label: 'staging_otp_inbox',
+      run: () =>
+        admin
+          .from('staging_otp_inbox')
+          .delete()
+          .or(`phone.eq.${local},phone.eq.${digits}`),
+    });
+  }
 
   for (const step of steps) {
     const { error } = await step.run();

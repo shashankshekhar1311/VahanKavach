@@ -16,6 +16,12 @@ import type {
   IVehicleDataProvider,
   StandardVehicleCompliance,
 } from '../types.ts';
+import {
+  chassisLast5ForStorage,
+  isMaskedChassisNumber,
+  MASKED_CHASSIS_MESSAGE,
+  parseChassisIdentity,
+} from '../vehicle-sanitize.ts';
 import { ProviderHttpError } from './surepass.provider.ts';
 
 const DEFAULT_BASE_URL = 'https://api.deepvue.ai/v1';
@@ -33,10 +39,30 @@ function cleanPlate(regNumber: string): string {
 
 function lastFiveAlnum(raw: unknown): string | undefined {
   if (raw === null || raw === undefined) return undefined;
-  const cleaned = String(raw).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  if (cleaned.length < 5) return undefined;
-  const last5 = cleaned.slice(-5);
-  return /^[A-Z0-9]{5}$/.test(last5) ? last5 : undefined;
+  return chassisLast5ForStorage(String(raw)) ?? undefined;
+}
+
+function chassisFieldsFromUpstream(raw: unknown): {
+  chassisLast5?: string;
+  chassisAltLast5?: string;
+} {
+  if (raw === null || raw === undefined) {
+    throw new ProviderHttpError(MASKED_CHASSIS_MESSAGE, 422);
+  }
+  const text = String(raw);
+  if (isMaskedChassisNumber(text)) {
+    throw new ProviderHttpError(MASKED_CHASSIS_MESSAGE, 422);
+  }
+  const identity = parseChassisIdentity(text);
+  const chassisLast5 = identity?.storageLast5 ?? undefined;
+  if (!chassisLast5) {
+    throw new ProviderHttpError(MASKED_CHASSIS_MESSAGE, 422);
+  }
+  const chassisAltLast5 =
+    identity?.altLast5 && identity.altLast5 !== chassisLast5
+      ? identity.altLast5
+      : undefined;
+  return { chassisLast5, chassisAltLast5 };
 }
 
 function toIsoOrNull(raw: unknown): string | null {
@@ -74,20 +100,46 @@ export class DeepvueProvider implements IVehicleDataProvider {
   async getVehicleDetails(regNumber: string): Promise<StandardVehicleCompliance> {
     const plate = cleanPlate(regNumber);
 
-    const res = await fetch(`${this.baseUrl}/verification/rc-advanced`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'client-id': this.clientId,
-        'x-api-key': this.apiKey,
-      },
-      body: JSON.stringify({ vehicle_number: plate }),
-    });
-
-    if (!res.ok) {
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/verification/rc-advanced`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'client-id': this.clientId,
+          'x-api-key': this.apiKey,
+        },
+        body: JSON.stringify({ vehicle_number: plate }),
+      });
+    } catch (err) {
+      console.error('deepvue rc-advanced network error', {
+        plate,
+        baseUrl: this.baseUrl,
+        message: err instanceof Error ? err.message : String(err),
+      });
       throw new ProviderHttpError(
         'Upstream RC provider unavailable. Please try again shortly.',
-        res.status >= 500 ? 502 : 502,
+        502,
+      );
+    }
+
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      console.error('deepvue rc-advanced HTTP error', {
+        plate,
+        baseUrl: this.baseUrl,
+        status: res.status,
+        statusText: res.statusText,
+        // Truncate; never log API keys. Body often has sub_code / credit errors.
+        bodyPreview: bodyText.slice(0, 400),
+      });
+      throw new ProviderHttpError(
+        res.status === 401 || res.status === 403
+          ? 'Upstream RC provider rejected credentials. Check DEEPVUE_CLIENT_ID / DEEPVUE_API_KEY.'
+          : res.status === 429
+          ? 'Upstream RC provider rate-limited. Try again in a few minutes.'
+          : 'Upstream RC provider unavailable. Please try again shortly.',
+        502,
         res.status,
       );
     }
@@ -99,6 +151,7 @@ export class DeepvueProvider implements IVehicleDataProvider {
     } | null;
 
     if (!json) {
+      console.error('deepvue rc-advanced invalid JSON', { plate, status: res.status });
       throw new ProviderHttpError('Upstream RC provider returned invalid JSON.', 502);
     }
 
@@ -145,13 +198,32 @@ export class DeepvueProvider implements IVehicleDataProvider {
       mobileRaw && !String(mobileRaw).startsWith('00000'),
     );
 
+    const chassis = chassisFieldsFromUpstream(d.vehicle_chasi_number);
+
+    const vehicleClass =
+      String(d.vehicle_class ?? d.vehicleClass ?? d.class ?? '').trim() || null;
+    const rto =
+      String(
+        d.rto ??
+          d.registered_at_rto ??
+          d.registering_authority ??
+          d.office_name ??
+          '',
+      ).trim() || null;
+    const rcStatus =
+      String(d.rc_status ?? d.rcStatus ?? d.status ?? '').trim() || null;
+
     return {
       regNumber: plate,
-      chassisLast5: lastFiveAlnum(d.vehicle_chasi_number),
+      chassisLast5: chassis.chassisLast5,
+      chassisAltLast5: chassis.chassisAltLast5,
       engineLast5: lastFiveAlnum(d.vehicle_engine_number),
       makerModel: `${maker} ${model}`.trim() || 'UNKNOWN',
       fuelType: normalizeFuel(d.fuel_type),
       registrationDate: String(d.registration_date ?? ''),
+      vehicleClass,
+      rto,
+      rcStatus,
       puc: {
         isValid: Number.isFinite(pucMs) && pucMs > now,
         validUpto: pucUpto,
@@ -234,6 +306,14 @@ export class DeepvueProvider implements IVehicleDataProvider {
     const violationDateRaw = c.violation_date ?? c.challan_date;
     const violationDate = toIsoOrNull(violationDateRaw) ?? new Date().toISOString();
 
+    const accusedName = String(c.accused_name ?? c.name_of_accused ?? '').trim();
+    const state = String(c.state ?? '').trim();
+    const rto = String(c.rto ?? '').trim();
+    const courtName = String(c.court_name ?? '').trim();
+    const courtChallan =
+      typeof c.court_challan === 'boolean' ? c.court_challan : undefined;
+    const pdfUrl = String(c.pdf_url ?? c.challan_pdf_url ?? '').trim();
+
     return {
       challanNumber,
       amount: Number.isFinite(amount) ? amount : 0,
@@ -248,6 +328,12 @@ export class DeepvueProvider implements IVehicleDataProvider {
       evidenceUrl: c.evidence_url || c.image_url
         ? String(c.evidence_url ?? c.image_url)
         : undefined,
+      challanPdfUrl: pdfUrl || undefined,
+      accusedName: accusedName || undefined,
+      state: state || undefined,
+      rto: rto || undefined,
+      courtName: courtName || undefined,
+      courtChallan,
     };
   }
 }

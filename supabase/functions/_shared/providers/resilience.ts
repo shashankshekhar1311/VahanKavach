@@ -27,7 +27,7 @@ export class CircuitOpenError extends Error {
   }
 }
 
-/** Redact secrets from strings / objects before logging. */
+/** Redact secrets + Indian PII from strings / objects before logging. */
 export function maskSecrets(value: unknown): unknown {
   if (typeof value === 'string') {
     return value
@@ -39,13 +39,24 @@ export function maskSecrets(value: unknown): unknown {
       .replace(
         /(api[_-]?key|token|secret|password)(["']?\s*[:=]\s*["']?)[^"',}\s]+/gi,
         '$1$2[REDACTED]',
-      );
+      )
+      // Indian vehicle plates (with or without separators)
+      .replace(
+        /\b[A-Z]{2}[ -]?[0-9]{1,2}[ -]?[A-Z]{0,3}[ -]?[0-9]{4}\b/gi,
+        '[PLATE]',
+      )
+      // E.164 / local mobile
+      .replace(/\+?91[6-9]\d{9}\b/g, '[PHONE]')
+      .replace(/\b[6-9]\d{9}\b/g, '[PHONE]');
   }
   if (Array.isArray(value)) return value.map(maskSecrets);
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (/auth|token|secret|password|apikey|api_key|authorization/i.test(k)) {
+      if (
+        /auth|token|secret|password|apikey|api_key|authorization|otp|chassis|phone|reg_?number|plate/i
+          .test(k)
+      ) {
         out[k] = '[REDACTED]';
       } else {
         out[k] = maskSecrets(v);
@@ -94,14 +105,41 @@ export function resetCircuit(name: string): void {
   circuits.delete(name);
 }
 
+/** Force-open a provider circuit (e.g. Surepass backend_down) to stop paid calls. */
+export function tripCircuit(
+  name: string,
+  openForMs: number,
+  reason?: string,
+): void {
+  const circuit = getCircuit(name);
+  const ms = Math.max(1_000, openForMs);
+  circuit.failures = Math.max(circuit.failures, CIRCUIT_FAILURE_THRESHOLD);
+  circuit.openUntil = Date.now() + ms;
+  safeLog('circuit breaker tripped', {
+    provider: name,
+    openForMs: ms,
+    reason: reason ?? 'manual',
+  });
+}
+
+export type RetryCircuitOptions = {
+  /** Default 3. Use 0 for paid APIs that must not multiply charges on failure. */
+  maxRetries?: number;
+};
+
 /**
- * Run `fn` with exponential backoff (max 3 retries) and a per-provider circuit
+ * Run `fn` with exponential backoff and a per-provider circuit
  * that opens after repeated 504/gateway failures.
  */
 export async function withRetryAndCircuit<T>(
   providerName: string,
   fn: () => Promise<T>,
+  options?: RetryCircuitOptions,
 ): Promise<T> {
+  const maxRetries = Math.max(
+    0,
+    Math.min(MAX_RETRIES, options?.maxRetries ?? MAX_RETRIES),
+  );
   const circuit = getCircuit(providerName);
   const now = Date.now();
   if (circuit.openUntil > now) {
@@ -110,7 +148,7 @@ export async function withRetryAndCircuit<T>(
   }
 
   let lastError: unknown;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       const result = await fn();
       circuit.failures = 0;
@@ -132,7 +170,8 @@ export async function withRetryAndCircuit<T>(
         circuit.failures += 1;
         if (circuit.failures >= CIRCUIT_FAILURE_THRESHOLD) {
           const cooldown =
-            CIRCUIT_COOLDOWN_MS * Math.min(8, 2 ** (circuit.failures - CIRCUIT_FAILURE_THRESHOLD));
+            CIRCUIT_COOLDOWN_MS *
+            Math.min(8, 2 ** (circuit.failures - CIRCUIT_FAILURE_THRESHOLD));
           circuit.openUntil = Date.now() + cooldown;
           safeLog('circuit breaker opened', {
             provider: providerName,
@@ -142,7 +181,7 @@ export async function withRetryAndCircuit<T>(
         }
       }
 
-      if (!retryable || attempt === MAX_RETRIES) break;
+      if (!retryable || attempt === maxRetries) break;
       const delay = BASE_DELAY_MS * 2 ** attempt;
       await sleep(delay);
     }

@@ -23,11 +23,9 @@ import { QuickAddVehicle } from "./QuickAddVehicle";
 import { VehicleCard } from "./VehicleCard";
 import { ChallanDrawer } from "./ChallanDrawer";
 
-import {
-  CONSENT_PURPOSE,
-  CONSENT_TEXT_VERSION,
-} from "@/lib/consent";
+import { CONSENT_TEXT_VERSION } from "@/lib/consent";
 import { toStoredRegNumber } from "@/lib/registration";
+import { recordSecurityEvent } from "@/lib/security-events";
 import { supabase } from "@/lib/supabase";
 import type {
   Challan,
@@ -136,7 +134,7 @@ export function GarageDashboard() {
     const { data: vehicleRows, error: vehicleError } = await supabase
       .from("vehicles")
       .select(
-        "id, user_id, reg_number, maker_model, fuel_type, puc_expiry_date, insurance_expiry_date, fitness_expiry_date, fastag_status, fastag_bank, last_polled_at, cached_until, is_verified_owner, rc_mobile_linked, rc_aadhaar_linked, rc_contact_warning, created_at",
+        "id, user_id, reg_number, maker_model, fuel_type, puc_expiry_date, insurance_expiry_date, fitness_expiry_date, registration_date, insurance_company, insurance_policy_number, puc_number, vehicle_class, rto, rc_status, fastag_status, fastag_bank, last_polled_at, cached_until, is_verified_owner, rc_mobile_linked, rc_aadhaar_linked, rc_contact_warning, created_at",
       )
       .eq("user_id", user.id)
       .order("created_at", { ascending: true });
@@ -189,17 +187,25 @@ export function GarageDashboard() {
       forceRefresh?: boolean;
       mode?: "claim" | "refresh";
       chassisLast5?: string;
+      /** Must be true only after UI checkbox — never inferred from mode alone. */
+      consentAccepted?: boolean;
     } = {},
   ) {
     const regNumber = toStoredRegNumber(regInput) ?? regInput;
+    const isClaim =
+      options.mode === "claim" || Boolean(options.chassisLast5);
     const { data, error } = await supabase.functions.invoke("sync-vehicle", {
       body: {
         regNumber,
         forceRefresh: options.forceRefresh ?? false,
         mode: options.mode,
         chassisLast5: options.chassisLast5,
-        consentAccepted: options.mode === "claim" || Boolean(options.chassisLast5),
-        consentTextVersion: CONSENT_TEXT_VERSION,
+        ...(isClaim
+          ? {
+              consentAccepted: options.consentAccepted === true,
+              consentTextVersion: CONSENT_TEXT_VERSION,
+            }
+          : {}),
       },
     });
 
@@ -226,38 +232,6 @@ export function GarageDashboard() {
     return payload;
   }
 
-  async function recordProtectConsent(regInput: string) {
-    if (!user) return;
-
-    const stored = toStoredRegNumber(regInput) ?? regInput;
-    const { data: vehicle, error: lookupError } = await supabase
-      .from("vehicles")
-      .select("id")
-      .eq("reg_number", stored)
-      .maybeSingle();
-
-    if (lookupError || !vehicle?.id) {
-      console.error("consent vehicle lookup failed", lookupError?.message);
-      return;
-    }
-
-    const { error: consentError } = await supabase
-      .from("consent_audit_logs")
-      .insert({
-        user_id: user.id,
-        vehicle_id: vehicle.id,
-        purpose: CONSENT_PURPOSE,
-        consent_text_version: CONSENT_TEXT_VERSION,
-        ip_address: null,
-        user_agent:
-          typeof navigator !== "undefined" ? navigator.userAgent : null,
-      });
-
-    if (consentError) {
-      console.error("consent_audit_logs insert failed", consentError.message);
-    }
-  }
-
   async function handleProtect(
     regNumber: string,
     chassisLast5: string,
@@ -266,12 +240,13 @@ export function GarageDashboard() {
     setProtecting(true);
     setBanner(null);
     try {
+      // Consent checkbox is gated in QuickAddVehicle; server re-validates version.
       await invokeSync(regNumber, {
         mode: "claim",
         chassisLast5,
         forceRefresh: false,
+        consentAccepted: true,
       });
-      await recordProtectConsent(regNumber);
       setPendingProtect(null);
       setShowAddSeat(false);
       setBanner(
@@ -340,10 +315,9 @@ export function GarageDashboard() {
     setReleasingId(vehicle.id);
     setBanner(null);
     try {
-      const { error } = await supabase
-        .from("vehicles")
-        .delete()
-        .eq("id", vehicle.id);
+      const { error } = await supabase.rpc("release_owned_vehicle", {
+        p_vehicle_id: vehicle.id,
+      });
       if (error) throw error;
       setBanner(
         `${vehicle.reg_number} released. A new owner can now claim it with chassis proof.`,
@@ -428,6 +402,39 @@ export function GarageDashboard() {
             {banner}
           </p>
         )}
+
+        {profile && profile.age_attested_adult === false ? (
+          <div
+            className="rounded-xl border border-amber-warn/40 bg-amber-warn/10 px-3.5 py-3 text-xs leading-relaxed text-amber-100"
+            role="status"
+          >
+            <p className="font-semibold">Confirm you are 18 or older</p>
+            <p className="mt-1 text-amber-100/80">
+              Required before Protecting a vehicle (DPDP minor protection).
+            </p>
+            <button
+              type="button"
+              className="mt-2 rounded-lg bg-amber-warn px-3 py-1.5 text-[11px] font-semibold text-zinc-950"
+              onClick={() => {
+                void (async () => {
+                  const { error } = await supabase.rpc("attest_adult_age");
+                  if (error) {
+                    setBanner(error.message);
+                    return;
+                  }
+                  await recordSecurityEvent({
+                    eventType: "AGE_ATTEST",
+                    channel: "unknown",
+                  });
+                  await refreshProfile();
+                  setBanner("Age attestation recorded.");
+                })();
+              }}
+            >
+              I am 18 or older
+            </button>
+          </div>
+        ) : null}
 
         {showAddSeat && isSubscribed ? (
           <AddProSeatBanner

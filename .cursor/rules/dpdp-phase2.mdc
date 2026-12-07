@@ -1,0 +1,16 @@
+---
+description: DPDP / CERT-In / sovereignty agent mandates (see AGENTS.md)
+alwaysApply: true
+---
+
+# DPDP / CERT-In — Agent mandates
+
+Read and follow `.cursor/rules/AGENTS.md` for Phase 1 + Phase 2 non-regression rules.
+
+When implementing compliance, auth, consent, erasure, logging, LLM, or RLS:
+
+- Do not re-open Phase 1 loopholes (consent-after-cache, client vehicle writes, forgeable phone, cross-user OTP peek, OpenAI default base URL, fail-open lockouts).
+- Do not re-open Phase 2 loopholes (Protect without purpose bundle / age attest, invite-only client-only, pruning consent/rights audit events, CM webhook without secret).
+- Prefer durable consent withdraw + archive over deleting evidence.
+- Scrub plates/phones from logs; use plate hashes in audit/ops metadata.
+- Breach: `docs/BREACH_RESPONSE.md`. Exit: `docs/SOVEREIGN_EXIT.md`.

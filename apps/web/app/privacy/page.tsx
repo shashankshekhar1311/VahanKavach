@@ -112,16 +112,25 @@ export default function PrivacyPolicyPage() {
         <p>We share data only as needed with:</p>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>
-            Licensed vehicle / challan data providers (to perform lookups you
-            initiate);
+            Licensed vehicle / challan data providers (e.g., Surepass / Setu /
+            Deepvue adapters) for lookups you initiate;
           </li>
           <li>
-            Infrastructure and auth providers (e.g., Supabase) hosting the
-            Service;
+            Infrastructure and auth (Supabase — PostgreSQL, Auth, Edge
+            Functions);
           </li>
-          <li>Payment partners (Razorpay / Cashfree) for billing;</li>
+          <li>Payment partners (Razorpay; Cashfree if enabled) for billing;</li>
           <li>
-            Messaging platforms you connect (e.g., Telegram) to deliver alerts;
+            Messaging platforms you connect: Telegram; Meta WhatsApp Cloud API
+            when enabled; SMS OTP via Fast2SMS Auth hook;
+          </li>
+          <li>
+            Cloudflare (Pages hosting and Turnstile bot protection when
+            configured);
+          </li>
+          <li>
+            Optional founder ops LLM endpoint only when explicitly configured
+            (never used to train public models on your Vehicle Data);
           </li>
           <li>
             Competent authorities when required by law or to protect rights and
@@ -132,10 +141,12 @@ export default function PrivacyPolicyPage() {
 
       <LegalSection number="6" title="Cross-Border Transfers">
         <p>
-          Primary databases are intended to be hosted in regions supporting
-          Indian operations. If a processor stores data outside India, we will
-          take contractual and technical steps consistent with the DPDP Act and
-          applicable government notifications.
+          Primary databases and application control planes are intended to be
+          hosted in India (or regions supporting Indian operations with
+          contractual transfer safeguards under the DPDP Act). Where a processor
+          operates outside India, we apply contractual and technical controls
+          consistent with applicable government notifications. Ops LLM egress is
+          disabled unless an explicit India-compatible base URL is configured.
         </p>
       </LegalSection>
 
@@ -155,8 +166,9 @@ export default function PrivacyPolicyPage() {
             chargeback, and merchant compliance (often 8 years or as mandated).
           </li>
           <li>
-            Security logs: retained for a limited period necessary to detect
-            abuse.
+            Security / ICT logs: retained at least 180 days (CERT-In). Consent
+            grants, withdrawals, age attestation, and erasure events are retained
+            at least 1 year and are not pruned with routine ICT log cleanup.
           </li>
         </ul>
       </LegalSection>
@@ -208,9 +220,10 @@ export default function PrivacyPolicyPage() {
 
       <LegalSection number="10" title="Children">
         <p>
-          The Service is intended for adults who own or manage motor vehicles.
-          We do not knowingly collect personal data from children. If you believe
-          a minor has provided data, contact us for deletion.
+          The Service is for users aged 18 or older who own or manage motor
+          vehicles. We require an adult age attestation before Protecting a
+          vehicle. We do not knowingly onboard under-18s or profile minors. If
+          you believe a minor has provided data, contact us for deletion.
         </p>
       </LegalSection>
 

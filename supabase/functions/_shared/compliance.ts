@@ -66,6 +66,13 @@ export interface DbVehicleRow {
   rc_mobile_linked?: boolean | null;
   rc_aadhaar_linked?: boolean | null;
   rc_contact_warning?: boolean | null;
+  registration_date?: string | null;
+  insurance_company?: string | null;
+  insurance_policy_number?: string | null;
+  puc_number?: string | null;
+  vehicle_class?: string | null;
+  rto?: string | null;
+  rc_status?: string | null;
 }
 
 export interface DbChallanRow {
@@ -76,6 +83,12 @@ export interface DbChallanRow {
   location: string | null;
   evidence_url: string | null;
   status: string;
+  accused_name?: string | null;
+  state?: string | null;
+  rto?: string | null;
+  court_name?: string | null;
+  court_challan?: boolean | null;
+  challan_pdf_url?: string | null;
 }
 
 export function vehicleFromDbRow(row: DbVehicleRow): StandardVehicleCompliance {
@@ -96,17 +109,22 @@ export function vehicleFromDbRow(row: DbVehicleRow): StandardVehicleCompliance {
     engineLast5: row.engine_last_5 ?? undefined,
     makerModel: row.maker_model ?? '',
     fuelType: row.fuel_type ?? 'OTHER',
-    registrationDate: '',
+    registrationDate: row.registration_date ?? '',
+    vehicleClass: row.vehicle_class ?? null,
+    rto: row.rto ?? null,
+    rcStatus: row.rc_status ?? null,
 
     puc: {
       isValid: pucDays > 0,
       validUpto: pucUpto ? pucUpto.toISOString() : null,
       daysRemaining: pucDays,
+      pucNumber: row.puc_number ?? undefined,
     },
     insurance: {
       isValid: insuranceUpto ? insuranceUpto > now : false,
       validUpto: insuranceUpto ? insuranceUpto.toISOString() : null,
-      companyName: null,
+      companyName: row.insurance_company ?? null,
+      policyNumber: row.insurance_policy_number ?? undefined,
     },
     fitness: {
       validUpto: row.fitness_expiry_date
@@ -135,6 +153,12 @@ export function challansFromDbRows(rows: DbChallanRow[]): ChallanItem[] {
     location: row.location ?? 'Unknown Location',
     status: toProviderChallanStatus(row.status),
     evidenceUrl: row.evidence_url ?? undefined,
+    challanPdfUrl: row.challan_pdf_url ?? undefined,
+    accusedName: row.accused_name ?? undefined,
+    state: row.state ?? undefined,
+    rto: row.rto ?? undefined,
+    courtName: row.court_name ?? undefined,
+    courtChallan: row.court_challan ?? undefined,
   }));
 }
 

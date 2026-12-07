@@ -1,5 +1,10 @@
 ﻿/**
  * Helpers for RC mobile / Aadhaar seeding detection across providers.
+ *
+ * Important: many providers (e.g. Surepass with less_info=true) omit or blank
+ * mobile_number even when the RC is seeded in Parivahan. Missing mobile must
+ * NOT be treated as "not seeded" — that causes false ₹1,000 fine warnings.
+ * Only warn on explicit dummy mobiles or explicit unlinked aadhaar flags.
  */
 
 import type { ContactCompliance } from '../types.ts';
@@ -38,22 +43,18 @@ export function unlinkedContactCompliance(
   };
 }
 
+/**
+ * True only for known placeholder numbers (not for missing/blank/masked).
+ */
 export function isDummyMobile(raw: string | null | undefined): boolean {
-  if (raw == null) return true;
+  if (raw == null) return false;
   const digits = String(raw).replace(/\D/g, '');
-  if (!digits) return true;
-  if (digits.length < 10) return true;
+  if (digits.length < 10) return false;
   const last10 = digits.slice(-10);
   return DUMMY_MOBILES.has(last10);
 }
 
-/**
- * Derive contactCompliance from a raw RC payload (Setu / Surepass / VAHAN).
- * Missing, null, or dummy mobiles → unlinked. Explicit aadhaar flags respected.
- */
-export function contactComplianceFromRcData(
-  data: Record<string, unknown>,
-): ContactCompliance {
+function pickMobileRaw(data: Record<string, unknown>): string | null {
   const mobileRaw =
     data.mobile_number ??
     data.mobileNumber ??
@@ -63,12 +64,45 @@ export function contactComplianceFromRcData(
     data.rc_mobile_no ??
     null;
 
-  const mobileStr =
-    mobileRaw === null || mobileRaw === undefined
-      ? null
-      : String(mobileRaw).trim();
+  if (mobileRaw === null || mobileRaw === undefined) return null;
+  const s = String(mobileRaw).trim();
+  return s.length > 0 ? s : null;
+}
 
-  const mobileLinked = !isDummyMobile(mobileStr);
+/**
+ * Derive contactCompliance from a raw RC payload (Setu / Surepass / VAHAN).
+ *
+ * - Real mobile digits → linked
+ * - Known dummy mobiles → unlinked (warn)
+ * - Missing / blank / mask-only (common with less_info) → unknown → no warn
+ * - Explicit aadhaar flags respected; otherwise follow mobile when known
+ */
+export function contactComplianceFromRcData(
+  data: Record<string, unknown>,
+): ContactCompliance {
+  const mobileStr = pickMobileRaw(data);
+  const lessInfo =
+    data.less_info === true ||
+    String(data.less_info ?? '').toLowerCase() === 'true';
+
+  let mobileLinked: boolean;
+  let mobileKnown = false;
+
+  if (mobileStr && isDummyMobile(mobileStr)) {
+    mobileLinked = false;
+    mobileKnown = true;
+  } else if (mobileStr && String(mobileStr).replace(/\D/g, '').length >= 10) {
+    mobileLinked = true;
+    mobileKnown = true;
+  } else if (mobileStr && String(mobileStr).replace(/\D/g, '').length > 0) {
+    // Masked-but-present (e.g. 98******21) → treat as seeded
+    mobileLinked = true;
+    mobileKnown = true;
+  } else {
+    // Omitted by provider — do not accuse user of non-seeding
+    mobileLinked = true;
+    mobileKnown = false;
+  }
 
   const aadhaarFlag =
     data.aadhaar_flag ??
@@ -79,31 +113,44 @@ export function contactComplianceFromRcData(
     null;
 
   let aadhaarLinked: boolean;
+  let aadhaarKnown = false;
+
   if (typeof aadhaarFlag === 'boolean') {
     aadhaarLinked = aadhaarFlag;
+    aadhaarKnown = true;
   } else if (aadhaarFlag == null || aadhaarFlag === '') {
-    aadhaarLinked = mobileLinked;
+    // No signal: if mobile known unlinked, inherit; else assume OK
+    aadhaarLinked = mobileKnown ? mobileLinked : true;
+    aadhaarKnown = mobileKnown && !mobileLinked;
   } else {
     const s = String(aadhaarFlag).trim().toLowerCase();
     if (['y', 'yes', 'true', '1', 'linked', 'seeded'].includes(s)) {
       aadhaarLinked = true;
+      aadhaarKnown = true;
     } else if (['n', 'no', 'false', '0', 'unlinked', 'not_linked'].includes(s)) {
       aadhaarLinked = false;
+      aadhaarKnown = true;
     } else {
-      aadhaarLinked = mobileLinked;
+      aadhaarLinked = mobileKnown ? mobileLinked : true;
+      aadhaarKnown = false;
     }
   }
 
   const maskedMobile = mobileStr ? maskMobile(mobileStr) : undefined;
 
-  const warningNotice =
-    !mobileLinked || !aadhaarLinked ? RC_CONTACT_WARNING_NOTICE : undefined;
+  // Only show fine warning when we have positive evidence of unlinked.
+  const showWarning =
+    (mobileKnown && !mobileLinked) || (aadhaarKnown && !aadhaarLinked);
+
+  if (lessInfo && !showWarning) {
+    // Intentional no-op log left to provider callers if needed
+  }
 
   return {
     mobileLinked,
     aadhaarLinked,
     maskedMobile,
-    warningNotice,
+    warningNotice: showWarning ? RC_CONTACT_WARNING_NOTICE : undefined,
   };
 }
 

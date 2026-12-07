@@ -1,4 +1,7 @@
-/** DPDP consent copy + audit constants (keep in sync with UI checkbox). */
+/**
+ * DPDP consent copy + audit constants.
+ * Keep in sync with supabase/functions/_shared/consent.ts (server source of truth).
+ */
 
 export const CONSENT_PURPOSE = "VAHAN_RC_AND_CHALLAN_MONITORING" as const;
 export const CONSENT_TEXT_VERSION = "v1.0_2026" as const;

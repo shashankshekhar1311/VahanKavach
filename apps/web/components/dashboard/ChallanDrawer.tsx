@@ -2,9 +2,13 @@
 
 import { useEffect } from "react";
 import {
+  Building2,
   Camera,
   ExternalLink,
+  FileText,
+  Gavel,
   MapPin,
+  User,
   X,
   IndianRupee,
 } from "lucide-react";
@@ -137,7 +141,51 @@ export function ChallanDrawer({
                   </p>
                 )}
 
-                <div className="mt-3 flex items-center gap-2">
+                {(challan.accused_name ||
+                  challan.state ||
+                  challan.rto ||
+                  challan.court_name ||
+                  challan.court_challan) && (
+                  <dl className="mt-2 space-y-1 text-xs text-zinc-400">
+                    {challan.accused_name && (
+                      <div className="flex items-start gap-1.5">
+                        <User className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                        <div>
+                          <dt className="sr-only">Accused</dt>
+                          <dd>{challan.accused_name}</dd>
+                        </div>
+                      </div>
+                    )}
+                    {(challan.state || challan.rto) && (
+                      <div className="flex items-start gap-1.5">
+                        <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                        <div>
+                          <dt className="sr-only">State / RTO</dt>
+                          <dd>
+                            {[challan.state, challan.rto]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </dd>
+                        </div>
+                      </div>
+                    )}
+                    {(challan.court_name || challan.court_challan) && (
+                      <div className="flex items-start gap-1.5">
+                        <Gavel className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                        <div>
+                          <dt className="sr-only">Court</dt>
+                          <dd>
+                            {challan.court_name
+                              ? challan.court_name
+                              : "Court challan"}
+                          </dd>
+                        </div>
+                      </div>
+                    )}
+                  </dl>
+                )}
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   {challan.evidence_url ? (
                     <a
                       href={challan.evidence_url}
@@ -153,6 +201,17 @@ export function ChallanDrawer({
                       <Camera className="h-3.5 w-3.5" />
                       No evidence
                     </span>
+                  )}
+                  {challan.challan_pdf_url && (
+                    <a
+                      href={challan.challan_pdf_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      PDF
+                    </a>
                   )}
                   <span className="ml-auto font-mono text-[10px] text-zinc-600">
                     {challan.challan_number}

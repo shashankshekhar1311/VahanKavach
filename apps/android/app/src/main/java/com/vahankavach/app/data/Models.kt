@@ -35,6 +35,13 @@ data class Vehicle(
     @SerialName("puc_expiry_date") val pucExpiryDate: String? = null,
     @SerialName("insurance_expiry_date") val insuranceExpiryDate: String? = null,
     @SerialName("fitness_expiry_date") val fitnessExpiryDate: String? = null,
+    @SerialName("registration_date") val registrationDate: String? = null,
+    @SerialName("insurance_company") val insuranceCompany: String? = null,
+    @SerialName("insurance_policy_number") val insurancePolicyNumber: String? = null,
+    @SerialName("puc_number") val pucNumber: String? = null,
+    @SerialName("vehicle_class") val vehicleClass: String? = null,
+    val rto: String? = null,
+    @SerialName("rc_status") val rcStatus: String? = null,
     @SerialName("fastag_status") val fastagStatus: String? = null,
     @SerialName("fastag_bank") val fastagBank: String? = null,
     @SerialName("last_polled_at") val lastPolledAt: String? = null,
@@ -52,6 +59,12 @@ data class Challan(
     @SerialName("evidence_url") val evidenceUrl: String? = null,
     val status: String = "UNPAID",
     @SerialName("payment_ref") val paymentRef: String? = null,
+    @SerialName("accused_name") val accusedName: String? = null,
+    val state: String? = null,
+    val rto: String? = null,
+    @SerialName("court_name") val courtName: String? = null,
+    @SerialName("court_challan") val courtChallan: Boolean? = null,
+    @SerialName("challan_pdf_url") val challanPdfUrl: String? = null,
 )
 
 data class VehicleWithChallans(
@@ -68,6 +81,8 @@ data class SyncVehicleRequest(
     val forceRefresh: Boolean = false,
     val mode: String? = null,
     val chassisLast5: String? = null,
+    val consentAccepted: Boolean? = null,
+    val consentTextVersion: String? = null,
 )
 
 @Serializable

@@ -34,6 +34,8 @@ import {
   telegramSendText,
   TelegramProviderError,
 } from '../_shared/notifications/telegram.provider.ts';
+import { handleOpsQuery } from '../_shared/ops/agent.ts';
+import { isOpsAdminTelegram } from '../_shared/ops/allowlist.ts';
 
 /** Supabase Edge Runtime background-task API. */
 declare const EdgeRuntime: {
@@ -138,6 +140,42 @@ async function handleUpdate(update: TelegramUpdate): Promise<void> {
   const text = message.text.trim();
   const supabase = createServiceClient();
   const telegramUsername = normalizeTelegramUsername(message.from?.username);
+
+  // Founder ops agent — allowlisted Telegram chats get ops mode first.
+  // Keep /start and /status available for linked customer accounts on the same bot.
+  const isOpsAdmin = await isOpsAdminTelegram(supabase, chatId);
+  if (isOpsAdmin) {
+    const startMatchOps = text.match(/^\/start(?:@\w+)?(?:\s+(.+))?$/i);
+    if (startMatchOps && (startMatchOps[1] ?? '').trim()) {
+      // Still allow account linking via deep-link token when present.
+      await handleStart(
+        supabase,
+        chatId,
+        (startMatchOps[1] ?? '').trim(),
+        message.from?.first_name,
+        telegramUsername,
+      );
+      return;
+    }
+    if (text === '/status' || text.startsWith('/status ')) {
+      await handleStatus(supabase, chatId);
+      return;
+    }
+    try {
+      const reply = await handleOpsQuery(supabase, text);
+      await telegramSendText(
+        chatId,
+        reply
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;'),
+      );
+    } catch (err) {
+      console.error('ops agent telegram failed', err);
+      await telegramSendText(chatId, 'Ops agent error. Try /ops or /help.');
+    }
+    return;
+  }
 
   // Deep-link payloads arrive as `/start <token>` or `/start@BotName <token>`.
   const startMatch = text.match(/^\/start(?:@\w+)?(?:\s+(.+))?$/i);

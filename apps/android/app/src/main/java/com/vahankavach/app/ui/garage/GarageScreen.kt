@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -126,9 +127,11 @@ fun GarageScreen(viewModel: GarageViewModel) {
                 QuickAdd(
                     regInput = state.regInput,
                     chassisInput = state.chassisInput,
+                    consentChecked = state.consentChecked,
                     busy = state.protecting,
                     onRegChange = viewModel::onRegInputChange,
                     onChassisChange = viewModel::onChassisInputChange,
+                    onConsentChange = viewModel::onConsentCheckedChange,
                     onProtect = viewModel::protectVehicle,
                 )
             }
@@ -266,9 +269,11 @@ private fun CompactChannelChip(channel: NotificationChannel, linked: Boolean) {
 private fun QuickAdd(
     regInput: String,
     chassisInput: String,
+    consentChecked: Boolean,
     busy: Boolean,
     onRegChange: (String) -> Unit,
     onChassisChange: (String) -> Unit,
+    onConsentChange: (Boolean) -> Unit,
     onProtect: () -> Unit,
 ) {
     Column(
@@ -304,11 +309,27 @@ private fun QuickAdd(
             Button(
                 onClick = onProtect,
                 modifier = Modifier.height(52.dp),
-                enabled = !busy && chassisInput.length == 5,
+                enabled = !busy && chassisInput.length == 5 && consentChecked,
             ) {
                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Zinc950)
                 else Text("Protect", fontWeight = FontWeight.SemiBold)
             }
+        }
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Checkbox(
+                checked = consentChecked,
+                onCheckedChange = onConsentChange,
+                enabled = !busy,
+            )
+            Text(
+                "I consent to VahanKavach fetching and monitoring RC, PUC, insurance, and e-challan status for this vehicle. I can revoke by releasing it.",
+                color = Zinc400,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.weight(1f),
+            )
         }
         Text(
             "Ownership proof: last 5 of chassis from RC (mock KA01AB1234 → A1B2C).",

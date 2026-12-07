@@ -37,7 +37,7 @@ function SettingsContent() {
     setNameDraft(profile?.full_name?.trim() ?? "");
   }, [profile?.full_name]);
 
-  // Backfill profiles.phone_number from auth phone when missing (OTP signups).
+  // Backfill profiles.phone_number from auth.users only (server RPC — no client forge).
   useEffect(() => {
     if (!user?.id) return;
     const authPhone = user.phone?.trim() || null;
@@ -46,11 +46,10 @@ function SettingsContent() {
 
     let cancelled = false;
     void (async () => {
-      const { error: updErr } = await supabase
-        .from("profiles")
-        .update({ phone_number: authPhone })
-        .eq("id", user.id);
-      if (cancelled || updErr) return;
+      const { error: rpcErr } = await supabase.rpc(
+        "sync_profile_phone_from_auth",
+      );
+      if (cancelled || rpcErr) return;
       await refreshProfile();
     })();
 

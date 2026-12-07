@@ -32,14 +32,19 @@ import {
   type DbChallanRow,
   type DbVehicleRow,
 } from '../_shared/compliance.ts';
+import { recordOpsEvent } from '../_shared/ops/events.ts';
 import {
   CircuitOpenError,
   createVehicleDataProvider,
   ProviderHttpError,
+  resolveVehicleProviderMode,
 } from '../_shared/providers/index.ts';
 import { linkedContactCompliance } from '../_shared/providers/contact-compliance.ts';
 import {
+  chassisSuffixMatches,
   isCachedUntilFresh,
+  isPoisonedStoredChassisLast5,
+  MASKED_CHASSIS_MESSAGE,
   normalizeChassisLast5,
   scrubVehicleCompliance,
   toClientVehicle,
@@ -71,11 +76,21 @@ import {
   clientIpFromRequest,
   dailyLookupQuotaForPro,
   DEFAULT_DAILY_LOOKUP_QUOTA,
+  plateAuditHash,
   RateLimitError,
   SecurityValidationError,
   userAgentFromRequest,
   writeAuditLog,
 } from '../_shared/security.ts';
+import {
+  assertActiveVehicleConsent,
+  assertAgeAttestedAdult,
+  assertFreshConsentGrant,
+  ConsentRequiredError,
+  ConsentVersionError,
+  recordConsentGrant,
+} from '../_shared/consent.ts';
+import { safeLog } from '../_shared/providers/resilience.ts';
 import { notificationDispatcher } from '../_shared/notifications/dispatcher.ts';
 
 const RequestSchema = z
@@ -101,7 +116,7 @@ const RC_NOT_FOUND_MESSAGE =
   'RC record not found. This plate was not matched in VAHAN. Try again after 24 hours if you believe this is wrong.';
 
 const VEHICLE_SELECT =
-  'id, user_id, reg_number, chassis_last_5, engine_last_5, maker_model, fuel_type, puc_expiry_date, insurance_expiry_date, fitness_expiry_date, fastag_status, fastag_bank, last_polled_at, cached_until, is_verified_owner, rc_mobile_linked, rc_aadhaar_linked, rc_contact_warning';
+  'id, user_id, reg_number, chassis_last_5, engine_last_5, maker_model, fuel_type, puc_expiry_date, insurance_expiry_date, fitness_expiry_date, fastag_status, fastag_bank, last_polled_at, cached_until, is_verified_owner, rc_mobile_linked, rc_aadhaar_linked, rc_contact_warning, registration_date, insurance_company, insurance_policy_number, puc_number, vehicle_class, rto, rc_status';
 
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') {
@@ -196,13 +211,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
 
     const admin = createServiceClient();
+    const plateHash = await plateAuditHash(regNumber);
     await writeAuditLog(admin, {
       userId: user.id,
       eventType: 'VEHICLE_LOOKUP',
       ipAddress: ip,
       userAgent,
       requestPayload: {
-        regNumber,
+        plateHash,
         mode: parsed.data.mode ?? null,
         forceRefreshRequested,
         rateRemaining: rate.remaining,
@@ -244,6 +260,68 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const ownedByCaller =
       Boolean(existingVehicle?.user_id) && existingVehicle?.user_id === user.id;
 
+    const mode =
+      parsed.data.mode ??
+      (ownedByCaller ? 'refresh' : 'claim');
+
+    // --- Age attestation (18+) before personal data processing ----------------
+    try {
+      await assertAgeAttestedAdult(admin, user.id);
+    } catch (err) {
+      if (err instanceof ConsentRequiredError) {
+        return jsonResponse(
+          {
+            success: false,
+            error: err.message,
+            data: { code: 'AGE_ATTESTATION_REQUIRED' },
+          } as ApiResponse<{ code: string }>,
+          403,
+        );
+      }
+      throw err;
+    }
+
+    // --- DPDP consent BEFORE any personal data attach/serve/upstream ----------
+    // Claim (including cache-hit attach): require fresh checkbox + exact version.
+    // Refresh / owned cache serve: require durable non-withdrawn consent row.
+    let freshConsentVersion: string | null = null;
+    if (mode === 'claim' || (!ownedByCaller && Boolean(chassisSubmitted))) {
+      try {
+        freshConsentVersion = assertFreshConsentGrant(parsed.data).version;
+      } catch (err) {
+        if (
+          err instanceof ConsentRequiredError ||
+          err instanceof ConsentVersionError
+        ) {
+          return jsonResponse(
+            {
+              success: false,
+              error: err.message,
+              data: { code: err.code },
+            } as ApiResponse<{ code: string }>,
+            403,
+          );
+        }
+        throw err;
+      }
+    } else if (ownedByCaller && existingVehicle?.id) {
+      try {
+        await assertActiveVehicleConsent(admin, user.id, existingVehicle.id);
+      } catch (err) {
+        if (err instanceof ConsentRequiredError) {
+          return jsonResponse(
+            {
+              success: false,
+              error: err.message,
+              data: { code: err.code },
+            } as ApiResponse<{ code: string }>,
+            403,
+          );
+        }
+        throw err;
+      }
+    }
+
     // --- 24h negative cache: never re-call Deepvue for known-missing plates -----
     const negative = await getFreshNegativeLookup(admin, regNumber);
     if (negative) {
@@ -267,12 +345,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // --- Hard 30-day cache (forceRefresh cannot bypass; protects API balance) -----
-    if (existingVehicle && isCachedUntilFresh(existingVehicle.cached_until)) {
+    // Exception: poisoned/masked chassis_last_5 must not block re-claim — clear & fall through.
+    const cachedChassisPoisoned = isPoisonedStoredChassisLast5(
+      existingVehicle?.chassis_last_5,
+    );
+    if (
+      existingVehicle &&
+      isCachedUntilFresh(existingVehicle.cached_until) &&
+      !(cachedChassisPoisoned && chassisSubmitted && !ownedByCaller)
+    ) {
       await recordVehicleLookup(admin, user.id, regNumber, true);
 
       if (chassisSubmitted) {
-        const stored = normalizeChassisLast5(existingVehicle.chassis_last_5);
-        if (stored && stored === chassisSubmitted) {
+        const storedMatch = chassisSuffixMatches(
+          chassisSubmitted,
+          existingVehicle.chassis_last_5,
+        );
+        if (storedMatch) {
           if (!ownedByCaller) {
             await attachVerifiedOwner(
               admin,
@@ -283,6 +372,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
             existingVehicle.user_id = user.id;
             existingVehicle.is_verified_owner = true;
             existingVehicle.chassis_last_5 = chassisSubmitted;
+            if (freshConsentVersion) {
+              await recordConsentGrant(admin, {
+                userId: user.id,
+                vehicleId: existingVehicle.id,
+                version: freshConsentVersion,
+                ipAddress: ip,
+                userAgent,
+              });
+            }
           }
         } else if (!ownedByCaller) {
           // Cache-first: wrong chassis never triggers a second Deepvue call.
@@ -319,9 +417,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return await respondFromCache(admin, existingVehicle);
     }
 
-    const mode =
-      parsed.data.mode ??
-      (ownedByCaller ? 'refresh' : 'claim');
+    if (existingVehicle && cachedChassisPoisoned) {
+      safeLog('Clearing poisoned chassis_last_5 before live claim', {
+        plateHash,
+        chassis_last_5: existingVehicle.chassis_last_5,
+      });
+      await admin
+        .from('vehicles')
+        .update({
+          chassis_last_5: null,
+          engine_last_5: null,
+          cached_until: new Date(0).toISOString(),
+          last_polled_at: null,
+          is_verified_owner: false,
+        })
+        .eq('id', existingVehicle.id);
+      existingVehicle.chassis_last_5 = null;
+      existingVehicle.cached_until = new Date(0).toISOString();
+    }
 
     // --- REFRESH path (owned vehicles only) -----------------------------------
     if (mode === 'refresh') {
@@ -355,6 +468,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // --- CLAIM path (New or unlinked vehicle) ---------------------------------
+    // Consent already enforced above (freshConsentVersion set).
     if (!chassisSubmitted) {
       return jsonResponse(
         {
@@ -365,11 +479,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         403,
       );
     }
-
-    const consentAccepted =
-      parsed.data.consentAccepted === true ||
-      parsed.data.consent_accepted === true;
-    if (!consentAccepted) {
+    if (!freshConsentVersion) {
       return jsonResponse(
         {
           success: false,
@@ -415,6 +525,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     await enforceDailyQuota(admin, user.id);
     await assertLiveSyncAvailable(admin, user.id);
 
+    const providerMode = resolveVehicleProviderMode();
     const provider = createVehicleDataProvider();
     let upstreamRaw: StandardVehicleCompliance;
 
@@ -427,6 +538,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ) {
         await upsertNegativeLookup(admin, regNumber, 'INVALID_RC_NUMBER');
         await recordVehicleLookup(admin, user.id, regNumber, false);
+        void recordOpsEvent(admin, {
+          eventType: 'protect_fail',
+          userId: user.id,
+          provider: providerMode,
+          metadata: { regNumber, code: 'RC_NOT_FOUND' },
+        });
         return jsonResponse(
           {
             success: false,
@@ -436,26 +553,84 @@ Deno.serve(async (req: Request): Promise<Response> => {
           404,
         );
       }
+      if (
+        upstreamErr instanceof ProviderHttpError &&
+        (upstreamErr.status === 422 ||
+          upstreamErr.message === MASKED_CHASSIS_MESSAGE)
+      ) {
+        // Masked chassis: do not cache a broken last-5; do not burn credits.
+        await recordVehicleLookup(admin, user.id, regNumber, false);
+        void recordOpsEvent(admin, {
+          eventType: 'protect_fail',
+          userId: user.id,
+          provider: providerMode,
+          metadata: { regNumber, code: 'CHASSIS_MASKED_UPSTREAM' },
+        });
+        return jsonResponse(
+          {
+            success: false,
+            error: MASKED_CHASSIS_MESSAGE,
+            data: { code: 'CHASSIS_MASKED_UPSTREAM' },
+          } as ApiResponse<{ code: string }>,
+          422,
+        );
+      }
+      void recordOpsEvent(admin, {
+        eventType: 'protect_fail',
+        userId: user.id,
+        provider: providerMode,
+        metadata: {
+          regNumber,
+          code: 'UPSTREAM_ERROR',
+          status:
+            upstreamErr instanceof ProviderHttpError
+              ? upstreamErr.status
+              : undefined,
+        },
+      });
       // Upstream failed: credit is preserved untouched
       throw upstreamErr;
     }
 
     const scrubbed = scrubVehicleCompliance({ ...upstreamRaw, regNumber });
     const upstreamChassis = normalizeChassisLast5(scrubbed.chassisLast5);
-    const isChassisMatch = Boolean(
-      upstreamChassis && upstreamChassis === chassisSubmitted,
+    // Reject mock/placeholder chassis (XXXXX) — do not gate on engine last-5.
+    if (!upstreamChassis || isPoisonedStoredChassisLast5(upstreamChassis)) {
+      await recordVehicleLookup(admin, user.id, regNumber, false);
+      return jsonResponse(
+        {
+          success: false,
+          error: MASKED_CHASSIS_MESSAGE,
+          data: { code: 'CHASSIS_MASKED_UPSTREAM' },
+        } as ApiResponse<{ code: string }>,
+        422,
+      );
+    }
+
+    const isChassisMatch = chassisSuffixMatches(
+      chassisSubmitted,
+      scrubbed.chassisLast5,
+      scrubbed.chassisAltLast5,
     );
 
-    // Cache vehicle immediately so subsequent wrong-chassis attempts hit Postgres only.
+    // Cache RC metadata for cost protection, but never persist a chassis suffix
+    // that failed ownership proof when it could poison the 30-day cache.
+    // On mismatch: store chassis_last_5 = null so the next Protect can re-fetch.
     const vehicleRow = await upsertVehicle(admin, {
       userId: isChassisMatch ? user.id : null,
       existingId: existingVehicle?.id,
       vehicle: scrubbed,
-      chassisLast5: upstreamChassis,
+      chassisLast5: isChassisMatch ? upstreamChassis : null,
       isVerifiedOwner: isChassisMatch,
     });
 
     if (!isChassisMatch) {
+      safeLog('chassis mismatch after live RC', {
+        plateHash,
+        submittedLast5: chassisSubmitted,
+        upstreamLast5: scrubbed.chassisLast5 ?? null,
+        upstreamAltLast5: scrubbed.chassisAltLast5 ?? null,
+      });
       await recordClaimAttempt(admin, user.id, regNumber, chassisSubmitted, 'rejected');
       await recordVehicleLookup(admin, user.id, regNumber, false);
       const after = await getChassisLockoutStatus(admin, user.id, regNumber);
@@ -465,20 +640,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // Chassis verified: fetch challans, persist, THEN consume credit (zero-leakage).
     await recordClaimAttempt(admin, user.id, regNumber, chassisSubmitted, 'verified');
 
-    const consentVersion =
-      parsed.data.consentTextVersion?.trim() ||
-      parsed.data.consent_text_version?.trim() ||
-      'dpdp-vehicle-v1';
-    const { error: consentErr } = await admin.from('consent_audit_logs').insert({
-      user_id: user.id,
-      vehicle_id: vehicleRow.id,
-      purpose: 'VEHICLE_RC_PROCESSING',
-      consent_text_version: consentVersion,
-      ip_address: ip !== 'unknown' ? ip : null,
-      user_agent: userAgent,
-    });
-    if (consentErr) {
-      console.error('consent_audit_logs insert failed', consentErr.message);
+    try {
+      await recordConsentGrant(admin, {
+        userId: user.id,
+        vehicleId: vehicleRow.id,
+        version: freshConsentVersion,
+        ipAddress: ip !== 'unknown' ? ip : null,
+        userAgent,
+      });
+    } catch (consentErr) {
+      console.error(
+        'consent_audit_logs insert failed',
+        consentErr instanceof Error ? consentErr.message : consentErr,
+      );
       return jsonResponse(
         {
           success: false,
@@ -499,13 +673,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
     await grantVehicleEntitlement(admin, user.id, vehicleRow.id, claimGate.mode);
     await recordVehicleLookup(admin, user.id, regNumber, false);
 
+    void recordOpsEvent(admin, {
+      eventType: 'protect_ok',
+      userId: user.id,
+      provider: providerMode,
+      metadata: {
+        plateHash,
+        challanCount: upstreamChallans.length,
+        creditConsumed: true,
+      },
+    });
+
     await writeAuditLog(admin, {
       userId: user.id,
       eventType: 'CHALLAN_QUERY',
       ipAddress: ip,
       userAgent,
       requestPayload: {
-        regNumber,
+        plateHash,
         challanCount: upstreamChallans.length,
         source: 'UPSTREAM',
       },
@@ -597,7 +782,7 @@ async function respondFromCache(
   const { data: cachedChallans, error: challanLookupError } = await admin
     .from('challans')
     .select(
-      'challan_number, amount, violation_date, violation_type, location, evidence_url, status',
+      'challan_number, amount, violation_date, violation_type, location, evidence_url, status, accused_name, state, rto, court_name, court_challan, challan_pdf_url',
     )
     .eq('vehicle_id', existingVehicle.id);
 
@@ -637,6 +822,7 @@ async function syncFromUpstream(
   ip: string,
   userAgent: string,
 ): Promise<Response> {
+  const providerMode = resolveVehicleProviderMode();
   const provider = createVehicleDataProvider();
   let upstreamRaw: StandardVehicleCompliance;
   try {
@@ -648,6 +834,12 @@ async function syncFromUpstream(
     ) {
       await upsertNegativeLookup(admin, regNumber, 'INVALID_RC_NUMBER');
       await recordVehicleLookup(admin, userId, regNumber, false);
+      void recordOpsEvent(admin, {
+        eventType: 'protect_fail',
+        userId,
+        provider: providerMode,
+        metadata: { regNumber, code: 'RC_NOT_FOUND', path: 'syncFromUpstream' },
+      });
       return jsonResponse(
         {
           success: false,
@@ -657,6 +849,41 @@ async function syncFromUpstream(
         404,
       );
     }
+    if (
+      upstreamErr instanceof ProviderHttpError &&
+      (upstreamErr.status === 422 ||
+        upstreamErr.message === MASKED_CHASSIS_MESSAGE)
+    ) {
+      await recordVehicleLookup(admin, userId, regNumber, false);
+      void recordOpsEvent(admin, {
+        eventType: 'protect_fail',
+        userId,
+        provider: providerMode,
+        metadata: {
+          regNumber,
+          code: 'CHASSIS_MASKED_UPSTREAM',
+          path: 'syncFromUpstream',
+        },
+      });
+      return jsonResponse(
+        {
+          success: false,
+          error: MASKED_CHASSIS_MESSAGE,
+          data: { code: 'CHASSIS_MASKED_UPSTREAM' },
+        } as ApiResponse<{ code: string }>,
+        422,
+      );
+    }
+    void recordOpsEvent(admin, {
+      eventType: 'protect_fail',
+      userId,
+      provider: providerMode,
+      metadata: {
+        regNumber,
+        code: 'UPSTREAM_ERROR',
+        path: 'syncFromUpstream',
+      },
+    });
     throw upstreamErr;
   }
   const scrubbed = scrubVehicleCompliance({ ...upstreamRaw, regNumber });
@@ -664,14 +891,24 @@ async function syncFromUpstream(
   let isVerifiedOwner = opts.verifiedOwner;
   let chassisLast5 = normalizeChassisLast5(scrubbed.chassisLast5);
 
+  if (!chassisLast5) {
+    await recordVehicleLookup(admin, userId, regNumber, false);
+    return jsonResponse(
+      {
+        success: false,
+        error: MASKED_CHASSIS_MESSAGE,
+        data: { code: 'CHASSIS_MASKED_UPSTREAM' },
+      } as ApiResponse<{ code: string }>,
+      422,
+    );
+  }
+
   if (opts.chassisSubmitted) {
-    const upstreamChassis = chassisLast5;
-    if (upstreamChassis && upstreamChassis === opts.chassisSubmitted) {
-      isVerifiedOwner = true;
-      chassisLast5 = opts.chassisSubmitted;
-    } else {
-      isVerifiedOwner = false;
-    }
+    isVerifiedOwner = chassisSuffixMatches(
+      opts.chassisSubmitted,
+      scrubbed.chassisLast5,
+      scrubbed.chassisAltLast5,
+    );
   }
 
   // Persist RC + challans first; burn credit only after successful upstream mapping.
@@ -692,13 +929,26 @@ async function syncFromUpstream(
   await assertAndConsumeLiveSync(admin, userId);
   await recordVehicleLookup(admin, userId, regNumber, false);
 
+  const refreshPlateHash = await plateAuditHash(regNumber);
+  void recordOpsEvent(admin, {
+    eventType: 'protect_ok',
+    userId,
+    provider: providerMode,
+    metadata: {
+      plateHash: refreshPlateHash,
+      challanCount: upstreamChallans.length,
+      creditConsumed: true,
+      path: 'syncFromUpstream',
+    },
+  });
+
   await writeAuditLog(admin, {
     userId,
     eventType: 'CHALLAN_QUERY',
     ipAddress: ip,
     userAgent,
     requestPayload: {
-      regNumber,
+      plateHash: refreshPlateHash,
       challanCount: upstreamChallans.length,
       source: 'UPSTREAM',
     },
@@ -765,7 +1015,8 @@ async function countRecentRejects(
 
   if (error) {
     console.error('claim reject count failed', error.message);
-    return 0;
+    // Fail closed: treat as rate-limited when counter is unavailable.
+    return MAX_CLAIM_REJECTS_PER_HOUR;
   }
   return count ?? 0;
 }
@@ -788,12 +1039,11 @@ async function getChassisLockoutStatus(
   });
   if (error) {
     console.error('chassis_claim_lockout_status failed', error.message);
-    return {
-      locked: false,
-      reject_count: 0,
-      attempts_remaining: CHASSIS_LOCKOUT_MAX,
-      retry_after_sec: 0,
-    };
+    // Fail closed: never allow claim attempts when lockout status is unknown.
+    throw new HttpAppError(
+      'Ownership lockout service temporarily unavailable. Try again shortly.',
+      503,
+    );
   }
   const row = (Array.isArray(data) ? data[0] : data) as ChassisLockoutStatus | null;
   return {
@@ -903,7 +1153,8 @@ async function upsertVehicle(
   const contact = input.vehicle.contactCompliance ?? linkedContactCompliance();
   const mobileLinked = contact.mobileLinked !== false;
   const aadhaarLinked = contact.aadhaarLinked !== false;
-  const rcContactWarning = !mobileLinked || !aadhaarLinked;
+  // Prefer explicit warningNotice — missing mobile from less_info APIs is not "unseeded".
+  const rcContactWarning = Boolean(contact.warningNotice);
   const nowIso = new Date().toISOString();
 
   const row = {
@@ -917,6 +1168,13 @@ async function upsertVehicle(
     puc_expiry_date: toDateOnly(input.vehicle.puc.validUpto),
     insurance_expiry_date: toDateOnly(input.vehicle.insurance.validUpto),
     fitness_expiry_date: toDateOnly(input.vehicle.fitness.validUpto),
+    registration_date: toDateOnly(input.vehicle.registrationDate),
+    insurance_company: input.vehicle.insurance.companyName ?? null,
+    insurance_policy_number: input.vehicle.insurance.policyNumber ?? null,
+    puc_number: input.vehicle.puc.pucNumber ?? null,
+    vehicle_class: input.vehicle.vehicleClass ?? null,
+    rto: input.vehicle.rto ?? null,
+    rc_status: input.vehicle.rcStatus ?? null,
     fastag_status: input.vehicle.fastagStatus ?? null,
     fastag_bank: null,
     rc_mobile_linked: mobileLinked,
@@ -1037,6 +1295,12 @@ async function upsertChallans(
     location: c.location,
     evidence_url: c.evidenceUrl ?? null,
     status: toDbChallanStatus(c.status),
+    accused_name: c.accusedName ?? null,
+    state: c.state ?? null,
+    rto: c.rto ?? null,
+    court_name: c.courtName ?? null,
+    court_challan: c.courtChallan ?? false,
+    challan_pdf_url: c.challanPdfUrl ?? null,
   }));
 
   const { error } = await admin
@@ -1075,6 +1339,19 @@ function createServiceClient(): SupabaseClient {
 
 function handleError(err: unknown): Response {
   if (err instanceof RateLimitError) {
+    // Best-effort CERT-In RATE_LIMITED trail (no user context in this helper).
+    try {
+      const admin = createServiceClient();
+      void writeAuditLog(admin, {
+        eventType: 'RATE_LIMITED',
+        requestPayload: {
+          scope: 'sync-vehicle',
+          retryAfterSec: err.retryAfterSec,
+        },
+      });
+    } catch {
+      /* ignore */
+    }
     return rateLimitedResponse(err.message, err.retryAfterSec);
   }
 
