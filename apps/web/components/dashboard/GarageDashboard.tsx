@@ -203,6 +203,7 @@ export function GarageDashboard() {
         ...(isClaim
           ? {
               consentAccepted: options.consentAccepted === true,
+              consentRcLookup: options.consentAccepted === true,
               consentTextVersion: CONSENT_TEXT_VERSION,
             }
           : {}),
@@ -240,7 +241,7 @@ export function GarageDashboard() {
     setProtecting(true);
     setBanner(null);
     try {
-      // Consent checkbox is gated in QuickAddVehicle; server re-validates version.
+      // Option C: RC consent only on Protect; alerts/billing asked just-in-time elsewhere.
       await invokeSync(regNumber, {
         mode: "claim",
         chassisLast5,

@@ -28,6 +28,10 @@ import {
   getSubscription,
   isEntitlementActive,
 } from '../_shared/billing/entitlements.ts';
+import {
+  assertBillingConsent,
+  ConsentRequiredError,
+} from '../_shared/consent.ts';
 import { jsonResponse, optionsResponse } from '../_shared/cors.ts';
 import {
   clientIpFromRequest,
@@ -99,6 +103,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const admin = createClient(supabaseUrl, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+
+    try {
+      await assertBillingConsent(admin, user.id);
+    } catch (err) {
+      if (err instanceof ConsentRequiredError) {
+        return jsonResponse(
+          {
+            success: false,
+            error: err.message,
+            data: { code: err.code },
+          } as ApiResponse<{ code: string }>,
+          403,
+        );
+      }
+      throw err;
+    }
 
     const owned = await countUserVehicles(admin, user.id);
     const sub = await getSubscription(admin, user.id);

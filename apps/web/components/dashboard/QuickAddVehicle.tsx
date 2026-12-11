@@ -55,7 +55,7 @@ export function QuickAddVehicle({
   const [open, setOpen] = useState(defaultOpen);
   const [value, setValue] = useState("");
   const [chassis, setChassis] = useState("");
-  const [consentChecked, setConsentChecked] = useState(false);
+  const [consentRc, setConsentRc] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [testMenuOpen, setTestMenuOpen] = useState(false);
   const showSandboxTools =
@@ -72,13 +72,13 @@ export function QuickAddVehicle({
     !busy &&
     value.trim().length > 0 &&
     chassis.length === 5 &&
-    consentChecked;
+    consentRc;
 
   function loadTestVehicle(fixture: (typeof SANDBOX_TEST_VEHICLES)[number]) {
     setError(null);
     setValue(fixture.regNumber);
     setChassis(fixture.chassisLast5);
-    setConsentChecked(true);
+    setConsentRc(true);
     setTestMenuOpen(false);
   }
 
@@ -86,8 +86,8 @@ export function QuickAddVehicle({
     e.preventDefault();
     setError(null);
 
-    if (!consentChecked) {
-      setError("Explicit consent is required before protecting a vehicle.");
+    if (!consentRc) {
+      setError("Consent is required before Protect.");
       return;
     }
 
@@ -106,11 +106,10 @@ export function QuickAddVehicle({
       await onProtect(value, chassisLast5);
       setValue("");
       setChassis("");
-      setConsentChecked(false);
+      setConsentRc(false);
       setError(null);
       if (collapsed) setOpen(false);
     } catch (err) {
-      // Parent also sets garage banner; surface attempts/lockout on the form.
       setError(err instanceof Error ? err.message : "Protect failed");
     }
   }
@@ -149,55 +148,39 @@ export function QuickAddVehicle({
                 type="button"
                 disabled={busy}
                 onClick={() => setTestMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-50"
-                aria-expanded={testMenuOpen}
-                aria-haspopup="listbox"
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 transition hover:border-safety/40 hover:text-safety disabled:opacity-50"
               >
                 <FlaskConical className="h-3 w-3" />
                 Test
                 <ChevronDown className="h-3 w-3" />
               </button>
               {testMenuOpen ? (
-                <ul
-                  role="listbox"
-                  className="absolute right-0 z-30 mt-1 w-72 overflow-hidden rounded-lg border border-zinc-700 bg-zinc-950 shadow-xl"
-                >
-                  {SANDBOX_TEST_VEHICLES.map((fixture) => (
-                    <li key={fixture.regNumber}>
-                      <button
-                        type="button"
-                        role="option"
-                        className="flex w-full flex-col gap-0.5 px-3 py-2 text-left transition hover:bg-zinc-900"
-                        onClick={() => loadTestVehicle(fixture)}
-                      >
-                        <span className="font-mono text-xs font-semibold text-safety">
-                          {fixture.regNumber}
-                        </span>
-                        <span className="text-[10px] text-zinc-400">
-                          {fixture.label}
-                        </span>
-                        <span className="font-mono text-[9px] text-zinc-600">
-                          chassis {fixture.chassisLast5}
-                        </span>
-                      </button>
-                    </li>
+                <div className="absolute right-0 z-20 mt-1 w-64 overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950 shadow-xl">
+                  {SANDBOX_TEST_VEHICLES.map((f) => (
+                    <button
+                      key={f.regNumber}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      className="block w-full px-3 py-2 text-left text-[11px] text-zinc-300 hover:bg-zinc-900"
+                      onClick={() => loadTestVehicle(f)}
+                    >
+                      <span className="font-mono text-safety">{f.regNumber}</span>
+                      <span className="mt-0.5 block text-zinc-500">{f.label}</span>
+                    </button>
                   ))}
-                </ul>
+                </div>
               ) : null}
             </div>
           ) : null}
           {collapsed ? (
             <button
               type="button"
-              onClick={() => {
-                setOpen(false);
-                setError(null);
-                setTestMenuOpen(false);
-              }}
-              className="rounded-md p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-300"
-              aria-label="Close add vehicle"
+              onClick={() => setOpen(false)}
+              className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+              aria-label="Close"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           ) : null}
         </div>
@@ -207,7 +190,7 @@ export function QuickAddVehicle({
         <div>
           <label
             htmlFor="protect-reg"
-            className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-600"
+            className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-zinc-500"
           >
             Registration
           </label>
@@ -216,33 +199,30 @@ export function QuickAddVehicle({
             type="text"
             inputMode="text"
             autoCapitalize="characters"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="KA 01 AB 1234 or 22 BH 1234 AA"
-            value={value}
+            autoComplete="off"
+            placeholder="KA 01 AB 1234"
+            value={formatRegDisplay(value) || value}
             disabled={busy}
-            aria-invalid={Boolean(error && !isValidRegNumber(value))}
             onChange={(e) => {
               setError(null);
               setValue(e.target.value.toUpperCase());
             }}
-            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 font-mono text-base tracking-wider text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-zinc-600 focus:border-safety focus:outline-none focus:ring-1 focus:ring-safety disabled:opacity-60"
+            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 font-mono text-base tracking-wide text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-zinc-600 focus:border-safety focus:outline-none focus:ring-1 focus:ring-safety disabled:opacity-60"
           />
         </div>
         <div>
           <label
-            htmlFor="chassis-last5"
-            className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-600"
+            htmlFor="protect-chassis"
+            className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-zinc-500"
           >
             Chassis last 5
           </label>
           <input
-            id="chassis-last5"
+            id="protect-chassis"
             type="text"
             inputMode="text"
             autoCapitalize="characters"
-            autoCorrect="off"
-            spellCheck={false}
+            autoComplete="off"
             placeholder="e.g. A1B2C"
             value={chassis}
             disabled={busy}
@@ -254,6 +234,27 @@ export function QuickAddVehicle({
             className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 font-mono text-base tracking-[0.2em] text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-zinc-600 focus:border-safety focus:outline-none focus:ring-1 focus:ring-safety disabled:opacity-60"
           />
         </div>
+
+        <label
+          htmlFor="dpdp-consent-rc"
+          className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-2.5"
+        >
+          <input
+            id="dpdp-consent-rc"
+            type="checkbox"
+            checked={consentRc}
+            disabled={busy}
+            onChange={(e) => {
+              setError(null);
+              setConsentRc(e.target.checked);
+            }}
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-zinc-600 bg-zinc-900 text-safety focus:ring-safety"
+          />
+          <span className="text-[11px] leading-snug text-zinc-400">
+            {consentLabel}
+          </span>
+        </label>
+
         <button
           type="submit"
           disabled={!canSubmit}
@@ -270,29 +271,11 @@ export function QuickAddVehicle({
 
       <p className="mt-2 px-0.5 text-[10px] leading-relaxed text-zinc-600">
         We only store the last 5 chassis characters — never full VIN, engine, or
-        address.
+        address. Alerts and billing consents are asked when you connect Telegram
+        or pay.
         {showSandboxTools ? " Use Test for sandbox fixtures." : ""}
       </p>
 
-      <label
-        htmlFor="dpdp-vehicle-consent"
-        className="mt-2.5 flex cursor-pointer items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-2.5"
-      >
-        <input
-          id="dpdp-vehicle-consent"
-          type="checkbox"
-          checked={consentChecked}
-          disabled={busy}
-          onChange={(e) => {
-            setError(null);
-            setConsentChecked(e.target.checked);
-          }}
-          className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-zinc-600 bg-zinc-900 text-safety focus:ring-safety"
-        />
-        <span className="text-[10px] leading-snug text-zinc-400">
-          {consentLabel}
-        </span>
-      </label>
       {error && (
         <p className="mt-1 px-0.5 text-xs text-emergency" role="alert">
           {error}

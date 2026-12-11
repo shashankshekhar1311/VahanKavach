@@ -86,11 +86,13 @@ import {
   assertActiveVehicleConsent,
   assertAgeAttestedAdult,
   assertFreshConsentGrant,
+  assertGrantedRcLookupConsent,
   ConsentRequiredError,
   ConsentVersionError,
+  grantClaimPurposesFromCheckbox,
   recordConsentGrant,
 } from '../_shared/consent.ts';
-import { safeLog } from '../_shared/providers/resilience.ts';
+import { safeError, safeLog } from '../_shared/logger.ts';
 import { notificationDispatcher } from '../_shared/notifications/dispatcher.ts';
 
 const RequestSchema = z
@@ -105,6 +107,8 @@ const RequestSchema = z
     consent_accepted: z.boolean().optional(),
     consentTextVersion: z.string().optional(),
     consent_text_version: z.string().optional(),
+    consentRcLookup: z.boolean().optional(),
+    consent_rc_lookup: z.boolean().optional(),
   })
   .refine((d) => Boolean(d.regNumber?.trim() || d.reg_number?.trim()), {
     message: 'regNumber is required',
@@ -282,12 +286,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // --- DPDP consent BEFORE any personal data attach/serve/upstream ----------
-    // Claim (including cache-hit attach): require fresh checkbox + exact version.
-    // Refresh / owned cache serve: require durable non-withdrawn consent row.
+    // Claim: fresh checkboxes → grant purposes → require GRANTED AGE + VAHAN_RC_LOOKUP.
+    // Refresh: durable vehicle consent + active purpose grants.
     let freshConsentVersion: string | null = null;
     if (mode === 'claim' || (!ownedByCaller && Boolean(chassisSubmitted))) {
       try {
-        freshConsentVersion = assertFreshConsentGrant(parsed.data).version;
+        const fresh = assertFreshConsentGrant(parsed.data);
+        freshConsentVersion = fresh.version;
+        await grantClaimPurposesFromCheckbox(admin, {
+          userId: user.id,
+          version: fresh.version,
+        });
+        await assertGrantedRcLookupConsent(admin, user.id);
       } catch (err) {
         if (
           err instanceof ConsentRequiredError ||
@@ -307,6 +317,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     } else if (ownedByCaller && existingVehicle?.id) {
       try {
         await assertActiveVehicleConsent(admin, user.id, existingVehicle.id);
+        await assertGrantedRcLookupConsent(admin, user.id);
       } catch (err) {
         if (err instanceof ConsentRequiredError) {
           return jsonResponse(
@@ -649,7 +660,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         userAgent,
       });
     } catch (consentErr) {
-      console.error(
+      safeError(
         'consent_audit_logs insert failed',
         consentErr instanceof Error ? consentErr.message : consentErr,
       );

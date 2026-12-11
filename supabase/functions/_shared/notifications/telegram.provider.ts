@@ -49,12 +49,7 @@ export function sandboxAlertPrefix(): string {
 }
 
 function buildHtmlBody(payload: ComplianceAlertPayload): string {
-  const greeting = payload.ownerName
-    ? `Hi ${escapeHtml(payload.ownerName)},`
-    : 'Hi,';
-  const model = payload.makerModel
-    ? ` (${escapeHtml(payload.makerModel)})`
-    : '';
+  // DPDP minimization: never include owner/profile names or chassis in Telegram.
   const expiryLine = payload.pucExpiryDate
     ? `Valid until: ${escapeHtml(formatDateInIst(payload.pucExpiryDate))}`
     : 'Valid until: unknown';
@@ -76,11 +71,11 @@ function buildHtmlBody(payload: ComplianceAlertPayload): string {
 
   return [
     sandboxAlertPrefix(),
-    greeting,
+    'Hi,',
     '',
     headline,
     '',
-    `Vehicle: <b>${escapeHtml(payload.regNumber)}</b>${model}`,
+    `Vehicle: <b>${escapeHtml(payload.regNumber)}</b>`,
     expiryLine,
     '',
     action,
@@ -164,7 +159,6 @@ async function telegramApiSendMessage(
   const raw: unknown = await res.json().catch(() => null);
 
   if (!res.ok) {
-    console.error('Telegram sendMessage error', res.status, raw);
     throw new TelegramProviderError(
       `Telegram API request failed (${res.status})`,
       res.status,

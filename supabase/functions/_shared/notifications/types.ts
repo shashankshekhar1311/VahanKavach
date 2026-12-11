@@ -101,8 +101,7 @@ export function escapeHtml(text: string): string {
 
 /** Plain-text compliance alert body (Signal / WhatsApp fallback). */
 export function buildPlainComplianceAlert(payload: ComplianceAlertPayload): string {
-  const greeting = payload.ownerName ? `Hi ${payload.ownerName},` : 'Hi,';
-  const model = payload.makerModel ? ` (${payload.makerModel})` : '';
+  // Minimize PII: no owner names or chassis in alert bodies.
   const expiryLine = payload.pucExpiryDate
     ? `Valid until: ${formatDateInIst(payload.pucExpiryDate)}`
     : 'Valid until: unknown';
@@ -123,11 +122,11 @@ export function buildPlainComplianceAlert(payload: ComplianceAlertPayload): stri
       : `Please renew your ${label} before it expires.`;
 
   const lines = [
-    greeting,
+    'Hi,',
     '',
     headline,
     '',
-    `Vehicle: ${payload.regNumber}${model}`,
+    `Vehicle: ${payload.regNumber}`,
     expiryLine,
     '',
     action,

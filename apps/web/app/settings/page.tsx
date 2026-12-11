@@ -8,8 +8,22 @@ import { AuthGuard } from "@/components/auth/AuthGuard";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { Spinner } from "@/components/ui/Spinner";
+import {
+  PURPOSE_ALERTS_EMAIL,
+  PURPOSE_ALERTS_TELEGRAM,
+  PURPOSE_ALERTS_WHATSAPP,
+  PURPOSE_BILLING,
+  type SelfServicePurpose,
+} from "@/lib/consent";
 import { formatPhoneDisplay } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
+
+const WITHDRAWABLE: Array<{ purpose: SelfServicePurpose; label: string }> = [
+  { purpose: PURPOSE_ALERTS_TELEGRAM, label: "Telegram alerts" },
+  { purpose: PURPOSE_ALERTS_WHATSAPP, label: "WhatsApp alerts" },
+  { purpose: PURPOSE_ALERTS_EMAIL, label: "Email alerts" },
+  { purpose: PURPOSE_BILLING, label: "Billing / paid Protect processing" },
+];
 
 export default function SettingsPage() {
   return (
@@ -32,6 +46,8 @@ function SettingsContent() {
   const [nameMsg, setNameMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const [showSupportId, setShowSupportId] = useState(false);
+  const [withdrawMsg, setWithdrawMsg] = useState<string | null>(null);
+  const [withdrawing, setWithdrawing] = useState<string | null>(null);
 
   useEffect(() => {
     setNameDraft(profile?.full_name?.trim() ?? "");
@@ -94,6 +110,25 @@ function SettingsContent() {
       setTimeout(() => setCopiedId(false), 2000);
     } catch {
       setNameMsg("Could not copy account reference");
+    }
+  }
+
+  async function withdrawPurpose(purpose: SelfServicePurpose) {
+    setWithdrawing(purpose);
+    setWithdrawMsg(null);
+    try {
+      const { error: rpcErr } = await supabase.rpc(
+        "withdraw_my_consent_purpose",
+        { p_purpose: purpose },
+      );
+      if (rpcErr) throw rpcErr;
+      setWithdrawMsg(`Withdrawn: ${purpose}. Future processing for that purpose stops.`);
+    } catch (err) {
+      setWithdrawMsg(
+        err instanceof Error ? err.message : "Could not withdraw consent",
+      );
+    } finally {
+      setWithdrawing(null);
     }
   }
 
@@ -243,14 +278,48 @@ function SettingsContent() {
         </div>
       </section>
 
+      <section className="mt-4 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+          Consent withdrawals
+        </h2>
+        <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
+          Withdraw optional alert or billing purposes anytime. RC monitoring
+          consent ends when you release a vehicle or delete your account.
+        </p>
+        <ul className="mt-2 space-y-1.5">
+          {WITHDRAWABLE.map((row) => (
+            <li
+              key={row.purpose}
+              className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 px-2.5 py-2"
+            >
+              <span className="text-[11px] text-zinc-300">{row.label}</span>
+              <button
+                type="button"
+                disabled={withdrawing === row.purpose}
+                onClick={() => void withdrawPurpose(row.purpose)}
+                className="shrink-0 rounded-md border border-zinc-700 px-2 py-1 text-[10px] font-semibold text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
+              >
+                {withdrawing === row.purpose ? "…" : "Withdraw"}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {withdrawMsg ? (
+          <p className="mt-2 text-[11px] text-zinc-500" role="status">
+            {withdrawMsg}
+          </p>
+        ) : null}
+      </section>
+
       <section className="mt-4 rounded-xl border border-emergency/40 bg-emergency/5 p-3">
         <h2 className="text-sm font-semibold text-emergency">
           Danger Zone: Delete Account &amp; All Data
         </h2>
         <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
           Permanently erase your VahanKavach account, vehicles, challans,
-          consent logs, notification links, and billing records. This cannot be
-          undone (DPDP Act 2023 — right to erasure).
+          notification links, and operational data. Tax/payment ledgers are
+          anonymized and retained as required. This cannot be undone (DPDP Act
+          2023 — right to erasure).
         </p>
         <button
           type="button"

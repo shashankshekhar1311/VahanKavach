@@ -5,6 +5,11 @@ import { CreditCard, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Spinner } from "@/components/ui/Spinner";
 import {
+  PURPOSE_BILLING,
+  buildBillingConsentLabel,
+  grantMyConsentPurpose,
+} from "@/lib/consent";
+import {
   ANNUAL_PREPAID_RUPEES_PER_VEHICLE,
   prorateExpandSeatRupees,
 } from "@/lib/pricing";
@@ -39,6 +44,7 @@ export function AddProSeatBanner({
   const { user, profile } = useAuth();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [billingConsent, setBillingConsent] = useState(false);
 
   const needed = Math.max(seatsNeeded, coveredSeats + 1, 1);
   const extra = Math.max(1, needed - Math.max(coveredSeats, 0));
@@ -53,9 +59,14 @@ export function AddProSeatBanner({
 
   async function handleAddSeats() {
     if (!user) return;
+    if (!billingConsent) {
+      setMessage("Accept billing consent to continue.");
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
+      await grantMyConsentPurpose(PURPOSE_BILLING);
       const { data, error } = await supabase.functions.invoke(
         "create-billing-checkout",
         {
@@ -171,10 +182,30 @@ export function AddProSeatBanner({
         </button>
       </div>
 
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <label
+        htmlFor="billing-consent-add-seat"
+        className="mt-2.5 flex cursor-pointer items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-2"
+      >
+        <input
+          id="billing-consent-add-seat"
+          type="checkbox"
+          checked={billingConsent}
+          disabled={busy || !user}
+          onChange={(e) => {
+            setMessage(null);
+            setBillingConsent(e.target.checked);
+          }}
+          className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-zinc-600 bg-zinc-900 text-safety focus:ring-safety"
+        />
+        <span className="text-[11px] leading-snug text-zinc-400">
+          {buildBillingConsentLabel()}
+        </span>
+      </label>
+
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={busy || !user}
+          disabled={busy || !user || !billingConsent}
           onClick={() => void handleAddSeats()}
           className="inline-flex items-center gap-1.5 rounded-lg bg-safety px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
         >

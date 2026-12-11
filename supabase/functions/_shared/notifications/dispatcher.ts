@@ -19,6 +19,8 @@ import {
 } from './types.ts';
 import { WhatsAppNotificationProvider } from './whatsapp.provider.ts';
 import { PARIVAHAN_MOBILE_UPDATE_URL } from '../providers/contact-compliance.ts';
+import { hasAlertsConsent } from '../consent.ts';
+import { safeWarn } from '../logger.ts';
 
 export interface DispatchInput {
   userId: string;
@@ -204,9 +206,30 @@ export class NotificationDispatcher {
       signal_number: string | null;
     };
 
+    const channel = resolveDispatchChannel({
+      preferredChannel: row.preferred_channel,
+    });
+    const alertChannel =
+      channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM';
+    const allowed = await hasAlertsConsent(supabase, userId, alertChannel);
+    if (!allowed) {
+      safeWarn('alert skipped — no ALERTS_* consent', {
+        channel: alertChannel,
+      });
+      return {
+        channel,
+        messageId: null,
+        raw: { skipped: 'ALERTS_CONSENT_REQUIRED' },
+        urgency: pucAlertUrgencyFromDaysLeft(alert.daysLeft ?? 7),
+        preferredChannel: channel,
+        alertType: alert.alertType ?? 'PUC',
+      };
+    }
+
     return this.dispatch({
       userId: row.id,
-      ownerName: row.full_name,
+      // Never put profile/RC names into alert templates
+      ownerName: null,
       preferredChannel: row.preferred_channel,
       phoneNumber: row.phone_number,
       telegramChatId: row.telegram_chat_id,

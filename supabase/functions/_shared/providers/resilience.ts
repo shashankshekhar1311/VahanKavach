@@ -4,6 +4,10 @@
  */
 
 import { ProviderHttpError } from './surepass.provider.ts';
+import {
+  redactForLog,
+  safeLog as structuredSafeLog,
+} from '../logger.ts';
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 250;
@@ -27,52 +31,13 @@ export class CircuitOpenError extends Error {
   }
 }
 
-/** Redact secrets + Indian PII from strings / objects before logging. */
+/** @deprecated Prefer redactForLog from _shared/logger.ts */
 export function maskSecrets(value: unknown): unknown {
-  if (typeof value === 'string') {
-    return value
-      .replace(/(Bearer\s+)[^\s'"]+/gi, '$1[REDACTED]')
-      .replace(
-        /(Authorization["']?\s*[:=]\s*["']?)[^"',}\s]+/gi,
-        '$1[REDACTED]',
-      )
-      .replace(
-        /(api[_-]?key|token|secret|password)(["']?\s*[:=]\s*["']?)[^"',}\s]+/gi,
-        '$1$2[REDACTED]',
-      )
-      // Indian vehicle plates (with or without separators)
-      .replace(
-        /\b[A-Z]{2}[ -]?[0-9]{1,2}[ -]?[A-Z]{0,3}[ -]?[0-9]{4}\b/gi,
-        '[PLATE]',
-      )
-      // E.164 / local mobile
-      .replace(/\+?91[6-9]\d{9}\b/g, '[PHONE]')
-      .replace(/\b[6-9]\d{9}\b/g, '[PHONE]');
-  }
-  if (Array.isArray(value)) return value.map(maskSecrets);
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (
-        /auth|token|secret|password|apikey|api_key|authorization|otp|chassis|phone|reg_?number|plate/i
-          .test(k)
-      ) {
-        out[k] = '[REDACTED]';
-      } else {
-        out[k] = maskSecrets(v);
-      }
-    }
-    return out;
-  }
-  return value;
+  return redactForLog(value);
 }
 
 export function safeLog(message: string, meta?: unknown): void {
-  if (meta === undefined) {
-    console.log(message);
-    return;
-  }
-  console.log(message, maskSecrets(meta));
+  structuredSafeLog(message, meta);
 }
 
 function isRetryableUpstream(err: unknown): boolean {

@@ -22,7 +22,9 @@ Self-hosted Postgres (+ optional pgvector later) and S3-compatible object storag
 
 - Vehicle provider factory (`MOCK` / `SUREPASS_*` / `SETU_*` / `DEEPVUE_*`)
 - Env-driven Supabase URL / anon key / function secrets
-- Consent / erasure RPCs in SQL (portable with Postgres)
+- Client gateway: `NEXT_PUBLIC_API_GATEWAY_URL` / `NEXT_PUBLIC_DATA_PLANE_URL` (prefer over raw `*.supabase.co`)
+- Consent / erasure RPCs in SQL (`execute_dpdp_user_erasure`, portable with Postgres)
+- ZeptoMail India pin (`api.zeptomail.in`) for transactional email egress
 
 ## Do not deepen lock-in
 

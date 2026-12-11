@@ -5,6 +5,11 @@ import { CreditCard, Sparkles } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Spinner } from "@/components/ui/Spinner";
 import {
+  PURPOSE_BILLING,
+  buildBillingConsentLabel,
+  grantMyConsentPurpose,
+} from "@/lib/consent";
+import {
   ANNUAL_PREPAID_RUPEES_PER_VEHICLE,
   annualTotalRupees,
   pricingSubcopy,
@@ -58,6 +63,7 @@ export function BillingPanel({
   const [message, setMessage] = useState<string | null>(null);
   const [qty, setQty] = useState(Math.max(suggestedQty ?? vehicleCount, 1));
   const [changing, setChanging] = useState(false);
+  const [billingConsent, setBillingConsent] = useState(false);
 
   const reload = useCallback(async () => {
     if (!user) return;
@@ -113,6 +119,10 @@ export function BillingPanel({
     checkoutMode?: "purchase" | "expand_seats";
   }) {
     if (!user) return;
+    if (!billingConsent) {
+      setMessage("Accept billing consent to continue.");
+      return;
+    }
     setBusy(true);
     setMessage(null);
     const coveredNow = sub?.vehicle_qty ?? 0;
@@ -129,6 +139,7 @@ export function BillingPanel({
         : "purchase");
 
     try {
+      await grantMyConsentPurpose(PURPOSE_BILLING);
       const { data, error } = await supabase.functions.invoke(
         "create-billing-checkout",
         { body: { vehicleQty: qty, mode: checkoutMode } },
@@ -240,22 +251,20 @@ export function BillingPanel({
               disabled={busy}
               onClick={() => {
                 setQty(Math.max(vehicleCount, covered, 1));
-                setChanging(false);
-                void handleCheckout({ checkoutMode: "purchase" });
+                setChanging(true);
+                setBillingConsent(false);
+                setMessage("Tick billing consent below, then Confirm to renew.");
               }}
               className="rounded-lg border border-safety/40 bg-safety/15 px-2.5 py-1.5 text-[11px] font-semibold text-safety transition hover:bg-safety/25 disabled:opacity-50"
             >
-              {busy && !changing ? (
-                <Spinner className="h-3.5 w-3.5" />
-              ) : (
-                "Renew"
-              )}
+              Renew
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => {
                 setChanging((c) => !c);
+                setBillingConsent(false);
                 setQty(Math.max(vehicleCount + 1, covered, 1));
               }}
               className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-900 disabled:opacity-50"
@@ -266,39 +275,60 @@ export function BillingPanel({
         </div>
 
         {changing ? (
-          <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-safety/15 pt-2">
-            <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-              Vehicles
-              <input
-                type="number"
-                min={Math.max(vehicleCount, covered, 1)}
-                max={50}
-                value={qty}
-                disabled={busy}
-                onChange={(e) =>
-                  setQty(Math.max(1, Number(e.target.value) || 1))
-                }
-                className="w-14 rounded-md border border-zinc-700 bg-zinc-950 px-1.5 py-1 text-xs text-zinc-100"
-              />
-            </label>
-            <span className="text-[11px] text-zinc-500">
-              {expandQuote
-                ? `+${expandExtra} · ₹${total} for ${expandQuote.daysRemaining}d left`
-                : `₹${total}/year`}
-            </span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void handleCheckout({
-                  checkoutMode: canExpandSeats ? "expand_seats" : "purchase",
-                })
-              }
-              className="inline-flex items-center gap-1 rounded-lg bg-safety px-2.5 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+          <div className="mt-2 space-y-2 border-t border-safety/15 pt-2">
+            <label
+              htmlFor="billing-consent-panel"
+              className="flex cursor-pointer items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-2"
             >
-              {busy ? <Spinner className="h-3.5 w-3.5" /> : null}
-              Confirm
-            </button>
+              <input
+                id="billing-consent-panel"
+                type="checkbox"
+                checked={billingConsent}
+                disabled={busy}
+                onChange={(e) => {
+                  setMessage(null);
+                  setBillingConsent(e.target.checked);
+                }}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-zinc-600 bg-zinc-900 text-safety focus:ring-safety"
+              />
+              <span className="text-[11px] leading-snug text-zinc-400">
+                {buildBillingConsentLabel()}
+              </span>
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                Vehicles
+                <input
+                  type="number"
+                  min={Math.max(vehicleCount, covered, 1)}
+                  max={50}
+                  value={qty}
+                  disabled={busy}
+                  onChange={(e) =>
+                    setQty(Math.max(1, Number(e.target.value) || 1))
+                  }
+                  className="w-14 rounded-md border border-zinc-700 bg-zinc-950 px-1.5 py-1 text-xs text-zinc-100"
+                />
+              </label>
+              <span className="text-[11px] text-zinc-500">
+                {expandQuote
+                  ? `+${expandExtra} · ₹${total} for ${expandQuote.daysRemaining}d left`
+                  : `₹${total}/year`}
+              </span>
+              <button
+                type="button"
+                disabled={busy || !billingConsent}
+                onClick={() =>
+                  void handleCheckout({
+                    checkoutMode: canExpandSeats ? "expand_seats" : "purchase",
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-lg bg-safety px-2.5 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+              >
+                {busy ? <Spinner className="h-3.5 w-3.5" /> : null}
+                Confirm
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -330,6 +360,28 @@ export function BillingPanel({
             {periodLabel ? ` Current window ends ${periodLabel}.` : ""}
           </p>
 
+          {!onOpenPricing ? (
+            <label
+              htmlFor="billing-consent-upsell"
+              className="mt-2 flex cursor-pointer items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-2"
+            >
+              <input
+                id="billing-consent-upsell"
+                type="checkbox"
+                checked={billingConsent}
+                disabled={busy || !user}
+                onChange={(e) => {
+                  setMessage(null);
+                  setBillingConsent(e.target.checked);
+                }}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-zinc-600 bg-zinc-900 text-safety focus:ring-safety"
+              />
+              <span className="text-[11px] leading-snug text-zinc-400">
+                {buildBillingConsentLabel()}
+              </span>
+            </label>
+          ) : null}
+
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
               Vehicles
@@ -348,7 +400,7 @@ export function BillingPanel({
             <span className="text-[11px] text-zinc-500">₹{total} / year</span>
             <button
               type="button"
-              disabled={busy || !user}
+              disabled={busy || !user || (!onOpenPricing && !billingConsent)}
               onClick={() => {
                 if (onOpenPricing) onOpenPricing();
                 else void handleCheckout();

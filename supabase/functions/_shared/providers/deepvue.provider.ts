@@ -112,8 +112,9 @@ export class DeepvueProvider implements IVehicleDataProvider {
         body: JSON.stringify({ vehicle_number: plate }),
       });
     } catch (err) {
-      console.error('deepvue rc-advanced network error', {
-        plate,
+      const { safeError } = await import('../logger.ts');
+      safeError('deepvue rc-advanced network error', {
+        plateHash: plate.slice(0, 4) + '…',
         baseUrl: this.baseUrl,
         message: err instanceof Error ? err.message : String(err),
       });
@@ -125,12 +126,12 @@ export class DeepvueProvider implements IVehicleDataProvider {
 
     if (!res.ok) {
       const bodyText = await res.text().catch(() => '');
-      console.error('deepvue rc-advanced HTTP error', {
-        plate,
+      const { safeError } = await import('../logger.ts');
+      safeError('deepvue rc-advanced HTTP error', {
+        plateHash: plate.slice(0, 4) + '…',
         baseUrl: this.baseUrl,
         status: res.status,
         statusText: res.statusText,
-        // Truncate; never log API keys. Body often has sub_code / credit errors.
         bodyPreview: bodyText.slice(0, 400),
       });
       throw new ProviderHttpError(

@@ -316,6 +316,25 @@ async function handleStart(
     return;
   }
 
+  // Option C: ensure ALERTS_TELEGRAM is GRANTED after successful link
+  // (UI grants before Connect; this is a belt-and-suspenders for deep-link only flows).
+  try {
+    const { grantPurposeForUser, PURPOSE_ALERTS_TELEGRAM } = await import(
+      '../_shared/consent.ts'
+    );
+    await grantPurposeForUser(
+      supabase,
+      profile.id,
+      PURPOSE_ALERTS_TELEGRAM,
+      'TELEGRAM_LINK',
+    );
+  } catch (consentErr) {
+    console.error(
+      'telegram alerts consent grant failed',
+      consentErr instanceof Error ? consentErr.message : consentErr,
+    );
+  }
+
   const name =
     profile.full_name?.trim() ||
     firstName?.trim() ||

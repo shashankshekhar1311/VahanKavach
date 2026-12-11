@@ -1,8 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
+import {
+  PURPOSE_ALERTS_TELEGRAM,
+  buildAlertsConsentLabel,
+  grantMyConsentPurpose,
+  withdrawMyConsentPurpose,
+} from "@/lib/consent";
 import { supabase } from "@/lib/supabase";
 import type { NotificationChannel, Profile } from "@/lib/types";
 
@@ -51,6 +57,7 @@ export function NotificationPreferences({ profile }: NotificationPreferencesProp
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [pendingLink, setPendingLink] = useState(false);
+  const [alertsConsent, setAlertsConsent] = useState(false);
   const pollStartedAt = useRef<number | null>(null);
 
   const channel = profile?.preferred_channel ?? "TELEGRAM";
@@ -159,11 +166,19 @@ export function NotificationPreferences({ profile }: NotificationPreferencesProp
     return token;
   }
 
+  async function ensureAlertsConsent(): Promise<void> {
+    if (!alertsConsent) {
+      throw new Error("Accept alert consent before connecting Telegram.");
+    }
+    await grantMyConsentPurpose(PURPOSE_ALERTS_TELEGRAM);
+  }
+
   async function handleConnectTelegram() {
     if (!user) return;
     setBusy(true);
     setMessage(null);
     try {
+      await ensureAlertsConsent();
       const token = await ensureTelegramToken();
       if (!token) throw new Error("Could not create link token");
 
@@ -190,6 +205,7 @@ export function NotificationPreferences({ profile }: NotificationPreferencesProp
     setBusy(true);
     setMessage(null);
     try {
+      await ensureAlertsConsent();
       const token = await ensureTelegramToken();
       if (!token) throw new Error("Could not create link token");
       const url = telegramDeepLink(token);
@@ -225,14 +241,39 @@ export function NotificationPreferences({ profile }: NotificationPreferencesProp
         })
         .eq("id", user.id);
       if (error) throw error;
+      try {
+        await withdrawMyConsentPurpose(PURPOSE_ALERTS_TELEGRAM);
+      } catch {
+        /* unlink should succeed even if withdraw is a no-op */
+      }
       await refreshProfile();
       setExpanded(true);
       setPendingLink(false);
-      setMessage("Telegram unlinked.");
+      setAlertsConsent(false);
+      setMessage("Telegram unlinked. Alert consent withdrawn.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Unlink failed");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleConnectAnchorClick(
+    e: MouseEvent<HTMLAnchorElement>,
+  ) {
+    if (!alertsConsent) {
+      e.preventDefault();
+      setMessage("Accept alert consent before connecting Telegram.");
+      return;
+    }
+    try {
+      await grantMyConsentPurpose(PURPOSE_ALERTS_TELEGRAM);
+      setPendingLink(true);
+      pollStartedAt.current = Date.now();
+      setMessage("Opened Telegram — tap Start to finish linking.");
+    } catch (err) {
+      e.preventDefault();
+      setMessage(err instanceof Error ? err.message : "Consent grant failed");
     }
   }
 
@@ -305,78 +346,97 @@ export function NotificationPreferences({ profile }: NotificationPreferencesProp
       </div>
 
       {(expanded || !linked) && (channel === "TELEGRAM" || channel === "SIGNAL") && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-zinc-800/80 pt-2">
-          <p className="min-w-0 flex-1 text-[11px] text-zinc-500">
-            {linked ? (
-              <>
-                <span className="font-medium text-safety">Connected</span>
-                {" · "}
-                {linkedLabel}
-              </>
-            ) : pendingLink ? (
-              <>Waiting for Telegram… return here after tapping Start.</>
-            ) : (
-              <>Connect the bot to receive alerts.</>
-            )}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {!linked && (
-              <>
-                {deepLink ? (
-                  <a
-                    href={deepLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      setPendingLink(true);
-                      pollStartedAt.current = Date.now();
-                      setMessage(
-                        "Opened Telegram — tap Start to finish linking.",
-                      );
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-md bg-safety px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 ${
-                      busy || !user ? "pointer-events-none opacity-50" : ""
-                    }`}
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    Connect
-                  </a>
-                ) : (
+        <div className="mt-2 space-y-2 border-t border-zinc-800/80 pt-2">
+          {!linked ? (
+            <label
+              htmlFor="alerts-consent-telegram"
+              className="flex cursor-pointer items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-2"
+            >
+              <input
+                id="alerts-consent-telegram"
+                type="checkbox"
+                checked={alertsConsent}
+                disabled={busy || !user}
+                onChange={(e) => {
+                  setMessage(null);
+                  setAlertsConsent(e.target.checked);
+                }}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-zinc-600 bg-zinc-900 text-safety focus:ring-safety"
+              />
+              <span className="text-[11px] leading-snug text-zinc-400">
+                {buildAlertsConsentLabel("Telegram")}
+              </span>
+            </label>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 flex-1 text-[11px] text-zinc-500">
+              {linked ? (
+                <>
+                  <span className="font-medium text-safety">Connected</span>
+                  {" · "}
+                  {linkedLabel}
+                </>
+              ) : pendingLink ? (
+                <>Waiting for Telegram… return here after tapping Start.</>
+              ) : (
+                <>Connect the bot to receive alerts.</>
+              )}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {!linked && (
+                <>
+                  {deepLink ? (
+                    <a
+                      href={deepLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => void handleConnectAnchorClick(e)}
+                      className={`inline-flex items-center gap-1 rounded-md bg-safety px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 ${
+                        busy || !user || !alertsConsent
+                          ? "pointer-events-none opacity-50"
+                          : ""
+                      }`}
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Connect
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || !user || !alertsConsent}
+                      onClick={() => void handleConnectTelegram()}
+                      className="inline-flex items-center gap-1 rounded-md bg-safety px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Connect
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={busy || !user}
-                    onClick={() => void handleConnectTelegram()}
-                    className="inline-flex items-center gap-1 rounded-md bg-safety px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                    disabled={busy || !user || !alertsConsent}
+                    onClick={() => void handleCopyLink()}
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
                   >
-                    <ExternalLink className="h-3 w-3" />
-                    Connect
+                    {copied ? (
+                      <Check className="h-3 w-3 text-safety" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    Copy
                   </button>
-                )}
+                </>
+              )}
+              {linked && (
                 <button
                   type="button"
                   disabled={busy || !user}
-                  onClick={() => void handleCopyLink()}
-                  className="inline-flex items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
+                  onClick={() => void handleUnlinkTelegram()}
+                  className="inline-flex items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-50"
                 >
-                  {copied ? (
-                    <Check className="h-3 w-3 text-safety" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  Copy
+                  Unlink
                 </button>
-              </>
-            )}
-            {linked && (
-              <button
-                type="button"
-                disabled={busy || !user}
-                onClick={() => void handleUnlinkTelegram()}
-                className="inline-flex items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-50"
-              >
-                Unlink
-              </button>
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}

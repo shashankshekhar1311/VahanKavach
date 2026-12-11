@@ -14,6 +14,11 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Spinner } from "@/components/ui/Spinner";
 import {
+  PURPOSE_BILLING,
+  buildBillingConsentLabel,
+  grantMyConsentPurpose,
+} from "@/lib/consent";
+import {
   ANNUAL_PREPAID_RUPEES_PER_VEHICLE,
   FLEET_PASS_DAYS,
   planTotalRupees,
@@ -115,6 +120,7 @@ export function PricingModal({
   const [success, setSuccess] = useState(false);
   const [qty, setQty] = useState(Math.max(1, vehicleQty));
   const [tier, setTier] = useState<CheckoutTier>(initialTier);
+  const [billingConsent, setBillingConsent] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -122,6 +128,7 @@ export function PricingModal({
       setTier(initialTier);
       setError(null);
       setSuccess(false);
+      setBillingConsent(false);
     }
   }, [open, vehicleQty, initialTier]);
 
@@ -136,11 +143,16 @@ export function PricingModal({
 
   async function startCheckout() {
     if (!user) return;
+    if (!billingConsent) {
+      setError("Accept billing consent to continue.");
+      return;
+    }
     setBusy(true);
     setError(null);
     setSuccess(false);
 
     try {
+      await grantMyConsentPurpose(PURPOSE_BILLING);
       const { data, error: fnError } = await supabase.functions.invoke(
         "create-order",
         {
@@ -378,6 +390,28 @@ export function PricingModal({
             </label>
           ) : null}
 
+          {!success ? (
+            <label
+              htmlFor="billing-consent-pricing"
+              className="flex cursor-pointer items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-2"
+            >
+              <input
+                id="billing-consent-pricing"
+                type="checkbox"
+                checked={billingConsent}
+                disabled={busy || !user}
+                onChange={(e) => {
+                  setError(null);
+                  setBillingConsent(e.target.checked);
+                }}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-zinc-600 bg-zinc-900 text-safety focus:ring-safety"
+              />
+              <span className="text-[11px] leading-snug text-zinc-400">
+                {buildBillingConsentLabel()}
+              </span>
+            </label>
+          ) : null}
+
           {success ? (
             <div className="flex items-center gap-2 rounded-xl border border-safety/30 bg-safety/10 px-3 py-2.5 text-sm text-safety">
               <Check className="h-4 w-4 shrink-0" aria-hidden />
@@ -386,7 +420,7 @@ export function PricingModal({
           ) : (
             <button
               type="button"
-              disabled={busy || !user}
+              disabled={busy || !user || !billingConsent}
               onClick={() => void startCheckout()}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-safety px-4 py-3.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.99]"
             >
