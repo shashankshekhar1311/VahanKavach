@@ -61,6 +61,7 @@ export interface DbVehicleRow {
   fastag_status: string | null;
   fastag_bank: string | null;
   last_polled_at: string | null;
+  challan_polled_at?: string | null;
   cached_until?: string | null;
   is_verified_owner?: boolean | null;
   rc_mobile_linked?: boolean | null;

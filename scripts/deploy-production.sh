@@ -3,7 +3,7 @@
 #
 # Usage:
 #   export SUPABASE_PROJECT_REF=ssvkwqunozxrruyizvol
-#   export VEHICLE_PROVIDER_MODE=SUREPASS_PROD   # or MOCK / SETU_PROD
+#   export VEHICLE_PROVIDER=surepass            # or deepvue / apisathi / mock / setu
 #   ./scripts/deploy-production.sh
 #
 # Optional:
@@ -39,20 +39,35 @@ log "cwd: $ROOT"
 # --- 1) Validate environment ---
 need SUPABASE_PROJECT_REF
 
-MODE="${VEHICLE_PROVIDER_MODE:-MOCK}"
-case "$MODE" in
-  MOCK|SUREPASS_PROD|SETU_PROD) ok "VEHICLE_PROVIDER_MODE=$MODE" ;;
-  *) die "VEHICLE_PROVIDER_MODE must be MOCK | SUREPASS_PROD | SETU_PROD (got: $MODE)" ;;
+RAW_SWITCH="${VEHICLE_PROVIDER:-${RC_PROVIDER:-${VEHICLE_PROVIDER_MODE:-mock}}}"
+SWITCH="$(printf '%s' "$RAW_SWITCH" | tr '[:upper:]' '[:lower:]')"
+case "$SWITCH" in
+  mock|surepass|deepvue|apisathi|setu) MODE="$SWITCH" ;;
+  surepass_prod) MODE="surepass" ;;
+  deepvue_prod) MODE="deepvue" ;;
+  apisathi_prod) MODE="apisathi" ;;
+  setu_prod) MODE="setu" ;;
+  *) die "VEHICLE_PROVIDER must be surepass | deepvue | apisathi | mock | setu (got: $RAW_SWITCH)" ;;
 esac
+ok "VEHICLE_PROVIDER=$MODE"
 
-if [[ "$MODE" == "SUREPASS_PROD" ]]; then
+if [[ "$MODE" == "surepass" ]]; then
   need SUREPASS_API_TOKEN
   ok "Surepass token present"
 fi
-if [[ "$MODE" == "SETU_PROD" ]]; then
+if [[ "$MODE" == "setu" ]]; then
   need SETU_CLIENT_ID
   need SETU_CLIENT_SECRET
   ok "Setu credentials present"
+fi
+if [[ "$MODE" == "deepvue" ]]; then
+  need DEEPVUE_CLIENT_ID
+  need DEEPVUE_API_KEY
+  ok "Deepvue credentials present"
+fi
+if [[ "$MODE" == "apisathi" ]]; then
+  need APISATHI_API_KEY
+  ok "API Sathi key present"
 fi
 
 if ! command -v npx >/dev/null 2>&1; then
@@ -73,12 +88,12 @@ PROJECT_REF="$SUPABASE_PROJECT_REF"
 FUNCTIONS_BASE="https://${PROJECT_REF}.supabase.co/functions/v1"
 
 # --- 2) Sync provider mode secret (non-interactive) ---
-log "--- Setting VEHICLE_PROVIDER_MODE on project ---"
+log "--- Setting VEHICLE_PROVIDER on project ---"
 npx supabase secrets set \
-  "VEHICLE_PROVIDER_MODE=${MODE}" \
+  "VEHICLE_PROVIDER=${MODE}" \
   --project-ref "$PROJECT_REF" \
   >/dev/null
-ok "Secret VEHICLE_PROVIDER_MODE=${MODE}"
+ok "Secret VEHICLE_PROVIDER=${MODE}"
 
 # --- 3) Migrations ---
 log "--- Pushing database migrations ---"

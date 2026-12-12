@@ -433,10 +433,12 @@ verify_jwt = true
 # Path is relative to the supabase/ directory (CLI resolves this for edge-runtime).
 entrypoint = "./functions/sync-vehicle/index.ts"
 # Local secrets (also set via supabase secrets set in hosted projects):
-#   VEHICLE_PROVIDER_MODE=MOCK|SUREPASS_PROD|SETU_PROD
-#   USE_MOCK_PROVIDER=true|false (legacy → MOCK)
+#   VEHICLE_PROVIDER=surepass|deepvue|apisathi|mock|setu
+#   Compat: RC_PROVIDER / VEHICLE_PROVIDER_MODE (only if VEHICLE_PROVIDER unset)
 #   SUREPASS_API_TOKEN=... / SUREPASS_BASE_URL / SUREPASS_TIMEOUT_MS
 #   SETU_CLIENT_ID / SETU_CLIENT_SECRET / SETU_BASE_URL / SETU_TIMEOUT_MS
+#   DEEPVUE_CLIENT_ID / DEEPVUE_API_KEY / DEEPVUE_BASE_URL
+#   APISATHI_API_KEY / APISATHI_ENDPOINT_URL / APISATHI_TIMEOUT_MS
 
 
 # Module 3: Meta WhatsApp Cloud API webhook (no JWT — Meta cannot send one)
@@ -523,7 +525,7 @@ entrypoint = "./functions/delete-account/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/health/index.ts"
-# Secrets: SUPABASE_SERVICE_ROLE_KEY; VEHICLE_PROVIDER_MODE / SUREPASS_* / SETU_*
+# Secrets: SUPABASE_SERVICE_ROLE_KEY; VEHICLE_PROVIDER / SUREPASS_* / DEEPVUE_* / SETU_* / APISATHI_*
 
 # Auth Send SMS Hook → Fast2SMS (no JWT; Auth calls this before a session exists)
 [functions.send-sms-hook]

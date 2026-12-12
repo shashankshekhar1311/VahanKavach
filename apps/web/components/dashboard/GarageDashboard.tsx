@@ -185,7 +185,8 @@ export function GarageDashboard() {
     regInput: string,
     options: {
       forceRefresh?: boolean;
-      mode?: "claim" | "refresh";
+      mode?: "claim" | "refresh" | "challan_refresh";
+      challanRefresh?: boolean;
       chassisLast5?: string;
       /** Must be true only after UI checkbox — never inferred from mode alone. */
       consentAccepted?: boolean;
@@ -199,6 +200,7 @@ export function GarageDashboard() {
         regNumber,
         forceRefresh: options.forceRefresh ?? false,
         mode: options.mode,
+        challanRefresh: options.challanRefresh ?? options.mode === "challan_refresh",
         chassisLast5: options.chassisLast5,
         ...(isClaim
           ? {
@@ -303,6 +305,11 @@ export function GarageDashboard() {
     setBanner(null);
     try {
       await invokeSync(regNumber, { mode: "refresh", forceRefresh: true });
+      await invokeSync(regNumber, {
+        mode: "challan_refresh",
+        challanRefresh: true,
+        forceRefresh: false,
+      });
       setBanner("Compliance refreshed from upstream.");
       await loadGarage();
     } catch (err) {
@@ -337,6 +344,11 @@ export function GarageDashboard() {
     try {
       for (const v of vehicles) {
         await invokeSync(v.reg_number, { mode: "refresh", forceRefresh: true });
+        await invokeSync(v.reg_number, {
+          mode: "challan_refresh",
+          challanRefresh: true,
+          forceRefresh: false,
+        });
       }
       await loadGarage();
       setBanner(

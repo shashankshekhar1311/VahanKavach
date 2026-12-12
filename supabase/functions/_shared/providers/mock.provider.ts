@@ -1,6 +1,6 @@
 /**
  * Deterministic mock provider for local / CI testing.
- * Enabled when USE_MOCK_PROVIDER="true" or VEHICLE_PROVIDER=MOCK.
+ * Enabled when VEHICLE_PROVIDER=mock (or no provider switch is set).
  */
 
 import type {

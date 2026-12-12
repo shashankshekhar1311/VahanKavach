@@ -85,11 +85,35 @@ export interface ChallanItem {
   courtChallan?: boolean;
 }
 
+/** Canonical API Sathi / e-challan row before mapping into ChallanItem. */
+export type CanonicalChallanStatus = 'PENDING' | 'DISPOSED' | 'VIRTUAL_COURT';
+
+export interface CanonicalChallanRecord {
+  challan_number: string;
+  challan_date: string | null;
+  offense_name: string;
+  amount: number;
+  status: CanonicalChallanStatus;
+  court_name?: string;
+  state_code?: string;
+}
+
+export interface ChallanLookupIdentity {
+  /** Full chassis when available. Vehicles table stores last-5 only. */
+  chassisNumber?: string | null;
+  /** Full engine number when available. Vehicles table stores last-5 only. */
+  engineNumber?: string | null;
+}
+
 export interface IVehicleDataProvider {
   getVehicleDetails(regNumber: string): Promise<StandardVehicleCompliance>;
   getPendingChallans(
     regNumber: string,
     chassisLast5?: string,
+  ): Promise<ChallanItem[]>;
+  fetchChallans?(
+    regNumber: string,
+    identity?: ChallanLookupIdentity,
   ): Promise<ChallanItem[]>;
 }
 

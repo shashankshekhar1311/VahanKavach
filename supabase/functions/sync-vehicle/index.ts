@@ -38,6 +38,7 @@ import {
   createVehicleDataProvider,
   ProviderHttpError,
   resolveVehicleProviderMode,
+  VehicleProviderConfigError,
 } from '../_shared/providers/index.ts';
 import { linkedContactCompliance } from '../_shared/providers/contact-compliance.ts';
 import {
@@ -100,7 +101,9 @@ const RequestSchema = z
     regNumber: z.string().optional(),
     reg_number: z.string().optional(),
     forceRefresh: z.boolean().optional().default(false),
-    mode: z.enum(['claim', 'refresh']).optional(),
+    mode: z.enum(['claim', 'refresh', 'challan_refresh']).optional(),
+    challanRefresh: z.boolean().optional().default(false),
+    challan_refresh: z.boolean().optional(),
     chassisLast5: z.string().optional(),
     chassis_last5: z.string().optional(),
     consentAccepted: z.boolean().optional(),
@@ -120,7 +123,20 @@ const RC_NOT_FOUND_MESSAGE =
   'RC record not found. This plate was not matched in VAHAN. Try again after 24 hours if you believe this is wrong.';
 
 const VEHICLE_SELECT =
-  'id, user_id, reg_number, chassis_last_5, engine_last_5, maker_model, fuel_type, puc_expiry_date, insurance_expiry_date, fitness_expiry_date, fastag_status, fastag_bank, last_polled_at, cached_until, is_verified_owner, rc_mobile_linked, rc_aadhaar_linked, rc_contact_warning, registration_date, insurance_company, insurance_policy_number, puc_number, vehicle_class, rto, rc_status';
+  'id, user_id, reg_number, chassis_last_5, engine_last_5, maker_model, fuel_type, puc_expiry_date, insurance_expiry_date, fitness_expiry_date, fastag_status, fastag_bank, last_polled_at, challan_polled_at, cached_until, is_verified_owner, rc_mobile_linked, rc_aadhaar_linked, rc_contact_warning, registration_date, insurance_company, insurance_policy_number, puc_number, vehicle_class, rto, rc_status';
+
+const CHALLAN_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function isChallanCacheFresh(polledAt: string | null | undefined): boolean {
+  if (!polledAt) return false;
+  const ts = new Date(polledAt).getTime();
+  if (Number.isNaN(ts)) return false;
+  return Date.now() - ts < CHALLAN_CACHE_TTL_MS;
+}
+
+function autoFetchChallansOnRcSync(): boolean {
+  return resolveVehicleProviderMode() !== 'apisathi';
+}
 
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') {
@@ -264,9 +280,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const ownedByCaller =
       Boolean(existingVehicle?.user_id) && existingVehicle?.user_id === user.id;
 
+    const challanRefreshRequested =
+      parsed.data.challanRefresh === true ||
+      parsed.data.challan_refresh === true ||
+      parsed.data.mode === 'challan_refresh';
+
     const mode =
-      parsed.data.mode ??
-      (ownedByCaller ? 'refresh' : 'claim');
+      challanRefreshRequested
+        ? 'challan_refresh'
+        : parsed.data.mode ??
+          (ownedByCaller ? 'refresh' : 'claim');
 
     // --- Age attestation (18+) before personal data processing ----------------
     try {
@@ -352,6 +375,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
           expiresAt: string;
         }>,
         404,
+      );
+    }
+
+    if (mode === 'challan_refresh') {
+      return await refreshChallansOnDemand(
+        admin,
+        user.id,
+        existingVehicle,
+        ownedByCaller,
+        regNumber,
+        forceRefreshRequested,
+        ip,
+        userAgent,
       );
     }
 
@@ -674,10 +710,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       );
     }
 
-    const upstreamChallans = await provider.getPendingChallans(
-      regNumber,
-      scrubbed.chassisLast5 ?? undefined,
-    );
+    const upstreamChallans = autoFetchChallansOnRcSync()
+      ? await provider.getPendingChallans(
+        regNumber,
+        scrubbed.chassisLast5 ?? undefined,
+      )
+      : [];
 
     await upsertChallans(admin, vehicleRow.id, upstreamChallans);
     await assertAndConsumeLiveSync(admin, user.id);
@@ -786,6 +824,131 @@ async function attachVerifiedOwner(
   await grantVehicleEntitlement(admin, userId, vehicleId, claimGate.mode);
 }
 
+async function refreshChallansOnDemand(
+  admin: SupabaseClient,
+  userId: string,
+  existingVehicle: DbVehicleRow | null,
+  ownedByCaller: boolean,
+  regNumber: string,
+  forceRefresh: boolean,
+  ip: string,
+  userAgent: string | null,
+): Promise<Response> {
+  if (!ownedByCaller || !existingVehicle) {
+    return jsonResponse(
+      {
+        success: false,
+        error:
+          'E-challan refresh is only allowed for vehicles you already own.',
+      } satisfies ApiResponse<never>,
+      403,
+    );
+  }
+
+  const entitled = await assertVehicleEntitledForRefresh(
+    admin,
+    existingVehicle.id,
+  );
+  if (!entitled.ok) {
+    return jsonResponse(
+      { success: false, error: entitled.message } satisfies ApiResponse<never>,
+      402,
+    );
+  }
+
+  if (!forceRefresh && isChallanCacheFresh(existingVehicle.challan_polled_at)) {
+    await recordVehicleLookup(admin, userId, regNumber, true);
+    return await respondFromCache(admin, existingVehicle);
+  }
+
+  await enforceDailyQuota(admin, userId);
+  await assertLiveSyncAvailable(admin, userId);
+
+  const provider = createVehicleDataProvider();
+  const fetchChallans = provider.fetchChallans?.bind(provider) ??
+    ((plate: string) => provider.getPendingChallans(plate));
+
+  let upstreamChallans: ChallanItem[];
+  try {
+    upstreamChallans = await fetchChallans(regNumber, {
+      chassisNumber: existingVehicle.chassis_last_5,
+      engineNumber: existingVehicle.engine_last_5,
+    });
+  } catch (upstreamErr) {
+    void recordOpsEvent(admin, {
+      eventType: 'protect_fail',
+      userId,
+      provider: resolveVehicleProviderMode(),
+      metadata: {
+        plateHash: await plateAuditHash(regNumber),
+        code: 'CHALLAN_UPSTREAM_ERROR',
+        status:
+          upstreamErr instanceof ProviderHttpError
+            ? upstreamErr.status
+            : undefined,
+      },
+    });
+    throw upstreamErr;
+  }
+
+  await admin
+    .from('challans')
+    .delete()
+    .eq('vehicle_id', existingVehicle.id)
+    .in('status', ['UNPAID', 'DISPUTED']);
+  await upsertChallans(admin, existingVehicle.id, upstreamChallans);
+  const nowIso = new Date().toISOString();
+  const { error: pollError } = await admin
+    .from('vehicles')
+    .update({ challan_polled_at: nowIso })
+    .eq('id', existingVehicle.id);
+  if (pollError) {
+    safeError('challan_polled_at update failed', pollError.message);
+  }
+
+  await assertAndConsumeLiveSync(admin, userId);
+  await recordVehicleLookup(admin, userId, regNumber, false);
+
+  const plateHash = await plateAuditHash(regNumber);
+  void recordOpsEvent(admin, {
+    eventType: 'protect_ok',
+    userId,
+    provider: resolveVehicleProviderMode(),
+    metadata: {
+      plateHash,
+      challanCount: upstreamChallans.length,
+      creditConsumed: true,
+      source: 'CHALLAN_REFRESH',
+    },
+  });
+
+  await writeAuditLog(admin, {
+    userId,
+    eventType: 'CHALLAN_QUERY',
+    ipAddress: ip,
+    userAgent,
+    requestPayload: {
+      plateHash,
+      challanCount: upstreamChallans.length,
+      source: 'UPSTREAM',
+    },
+  });
+
+  existingVehicle.challan_polled_at = nowIso;
+  const vehicle = toClientVehicle(vehicleFromDbRow(existingVehicle));
+  const payload: SyncVehicleResponseData = {
+    source: 'UPSTREAM',
+    vehicle,
+    challans: upstreamChallans,
+    compliance: computeCompliance(vehicle, upstreamChallans),
+  };
+
+  return jsonResponse({
+    success: true,
+    data: payload,
+  } satisfies ApiResponse<SyncVehicleResponseData>);
+}
+
 async function respondFromCache(
   admin: SupabaseClient,
   existingVehicle: DbVehicleRow,
@@ -831,7 +994,7 @@ async function syncFromUpstream(
     verifiedOwner: boolean;
   },
   ip: string,
-  userAgent: string,
+  userAgent: string | null,
 ): Promise<Response> {
   const providerMode = resolveVehicleProviderMode();
   const provider = createVehicleDataProvider();
@@ -923,10 +1086,12 @@ async function syncFromUpstream(
   }
 
   // Persist RC + challans first; burn credit only after successful upstream mapping.
-  const upstreamChallans = await provider.getPendingChallans(
-    regNumber,
-    chassisLast5 ?? undefined,
-  );
+  const upstreamChallans = autoFetchChallansOnRcSync()
+    ? await provider.getPendingChallans(
+      regNumber,
+      chassisLast5 ?? undefined,
+    )
+    : [];
 
   const vehicleRow = await upsertVehicle(admin, {
     userId: opts.attachOwner ? userId : null,
@@ -1391,6 +1556,13 @@ function handleError(err: unknown): Response {
   }
 
   if (err instanceof ProviderHttpError) {
+    return jsonResponse(
+      { success: false, error: err.message } satisfies ApiResponse<never>,
+      err.status,
+    );
+  }
+
+  if (err instanceof VehicleProviderConfigError) {
     return jsonResponse(
       { success: false, error: err.message } satisfies ApiResponse<never>,
       err.status,

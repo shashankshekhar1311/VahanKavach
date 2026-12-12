@@ -645,7 +645,8 @@ export class SurepassProvider implements IVehicleDataProvider {
           typeof parsed === 'object' &&
           'data' in parsed
         ) {
-          if (isEmptyRcPayload(parsed.data)) {
+          const rcData = (parsed as { data?: SurepassRcPayload }).data;
+          if (isEmptyRcPayload(rcData)) {
             tripCircuit('surepass', BACKEND_DOWN_COOLDOWN_MS, 'empty_rc_http_error');
             throw new ProviderHttpError(
               'Surepass returned an empty RC record. Live lookups paused briefly to protect credits.',

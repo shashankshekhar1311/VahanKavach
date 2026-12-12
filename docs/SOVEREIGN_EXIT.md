@@ -20,7 +20,7 @@ Self-hosted Postgres (+ optional pgvector later) and S3-compatible object storag
 
 ## Abstractions already
 
-- Vehicle provider factory (`MOCK` / `SUREPASS_*` / `SETU_*` / `DEEPVUE_*`)
+- Vehicle provider factory (`VEHICLE_PROVIDER=surepass|deepvue|apisathi|mock|setu`)
 - Env-driven Supabase URL / anon key / function secrets
 - Client gateway: `NEXT_PUBLIC_API_GATEWAY_URL` / `NEXT_PUBLIC_DATA_PLANE_URL` (prefer over raw `*.supabase.co`)
 - Consent / erasure RPCs in SQL (`execute_dpdp_user_erasure`, portable with Postgres)

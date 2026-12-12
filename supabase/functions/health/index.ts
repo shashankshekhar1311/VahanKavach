@@ -13,6 +13,7 @@ import {
   probeUpstreamLatency,
   providerProbeUrl,
   resolveVehicleProviderMode,
+  VehicleProviderConfigError,
   type VehicleProviderMode,
 } from '../_shared/providers/index.ts';
 import type { ApiResponse } from '../_shared/types.ts';
@@ -71,16 +72,28 @@ Deno.serve(async (req: Request): Promise<Response> => {
           version: APP_VERSION,
           timestamp,
         } satisfies HealthData,
-      } satisfies ApiResponse<HealthData>,
+      } as Record<string, unknown>,
       database.ok ? 200 : 503,
       {},
       req,
     );
   }
 
-  const mode = resolveVehicleProviderMode();
+  let mode: VehicleProviderMode | undefined;
+  let provider: CheckResult = { ok: false, latencyMs: null, detail: 'unresolved' };
+  try {
+    mode = resolveVehicleProviderMode();
+    provider = await checkProvider(mode);
+  } catch (err) {
+    provider = {
+      ok: false,
+      latencyMs: null,
+      detail: err instanceof VehicleProviderConfigError
+        ? err.message
+        : 'provider switch invalid',
+    };
+  }
   const pgCron = await checkPgCron(database.admin);
-  const provider = await checkProvider(mode);
   const checks = {
     database: {
       ok: database.ok,
@@ -90,6 +103,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     provider: {
       ok: provider.ok,
       latencyMs: provider.latencyMs,
+      detail: provider.detail,
       mode,
     },
   };
@@ -153,8 +167,12 @@ async function checkProvider(mode: VehicleProviderMode): Promise<CheckResult> {
   const url = providerProbeUrl(mode);
   if (!url) return { ok: true, latencyMs: 0, detail: 'mock' };
   try {
-    const latencyMs = await probeUpstreamLatency(url);
-    return { ok: latencyMs != null && latencyMs < 5000, latencyMs };
+    const probe = await probeUpstreamLatency(url);
+    const latencyMs = probe.latencyMs;
+    return {
+      ok: probe.ok && latencyMs != null && latencyMs < 5000,
+      latencyMs,
+    };
   } catch (err) {
     console.error('health provider', err);
     return { ok: false, latencyMs: null };

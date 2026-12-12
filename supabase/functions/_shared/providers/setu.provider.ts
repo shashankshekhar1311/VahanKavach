@@ -1,5 +1,5 @@
 /**
- * Setu vehicle / challan provider adapter (SETU_PROD mode).
+ * Setu vehicle / challan provider adapter (VEHICLE_PROVIDER=setu).
  *
  * Env:
  *   SETU_CLIENT_ID / SETU_CLIENT_SECRET — OAuth client credentials
@@ -41,7 +41,7 @@ export class SetuProvider implements IVehicleDataProvider {
       options?.clientSecret ?? Deno.env.get('SETU_CLIENT_SECRET')?.trim();
     if (!clientId || !clientSecret) {
       throw new Error(
-        'SETU_CLIENT_ID / SETU_CLIENT_SECRET missing for SETU_PROD mode.',
+        'SETU_CLIENT_ID / SETU_CLIENT_SECRET missing for VEHICLE_PROVIDER=setu.',
       );
     }
     this.clientId = clientId;
