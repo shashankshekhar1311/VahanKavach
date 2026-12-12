@@ -91,6 +91,9 @@ const PLACEHOLDER_DATES = new Set([
   '1900/01/01',
 ]);
 
+const SAMPLE_RC_MESSAGE =
+  'API Sathi returned sandbox sample RC data, so chassis ownership cannot be verified. Set a live_ API Sathi key in Supabase secrets and retry Protect.';
+
 const NOT_FOUND_CODES = new Set([
   'INVALID_RC_NUMBER',
   'INVALID_RC',
@@ -177,6 +180,22 @@ function resultCodeOf(data: Record<string, unknown>): string {
   const raw = data.result_code ?? data.resultCode ?? data.status_code;
   if (raw === null || raw === undefined) return '';
   return String(raw).trim();
+}
+
+function isTestApiKey(apiKey: string): boolean {
+  return apiKey.trim().toLowerCase().startsWith('test_');
+}
+
+function looksLikeSandboxSample(value: unknown): boolean {
+  const text = String(value ?? '').trim().toUpperCase();
+  if (!text) return false;
+  return (
+    text === 'SAMPLE' ||
+    text.startsWith('SAMPLE ') ||
+    text.includes('SAMPLE MAKER') ||
+    text.includes('SAMPLE MODEL') ||
+    text.includes('SAMPLE CHASSIS')
+  );
 }
 
 function looksLikeNotFound(code: string, message: string, resultCode: string): boolean {
@@ -495,6 +514,9 @@ export class ApisathiProvider implements IVehicleDataProvider {
         'APISATHI_API_KEY is missing in environment variables. Set APISATHI_API_KEY when VEHICLE_PROVIDER=apisathi.',
       );
     }
+    if (isTestApiKey(apiKey)) {
+      throw new ProviderHttpError(SAMPLE_RC_MESSAGE, 503);
+    }
 
     this.apiKey = apiKey;
     this.endpointUrl = normalizeEndpointUrl(
@@ -557,6 +579,21 @@ export class ApisathiProvider implements IVehicleDataProvider {
       'vehicle_chassis_number',
       'rc_chassis_no',
     ]);
+    const makerHint = pickString(data, [
+      'maker',
+      'maker_description',
+      'maker_model',
+      'model',
+      'owner_name',
+    ]);
+    if (
+      looksLikeSandboxSample(makerHint) ||
+      looksLikeSandboxSample(chassisRaw) ||
+      looksLikeSandboxSample(data.owner_name)
+    ) {
+      safeError('apisathi sandbox sample RC rejected', { plateHash });
+      throw new ProviderHttpError(SAMPLE_RC_MESSAGE, 503);
+    }
 
     if (!verified && !chassisRaw && !pickString(data, ['owner_name', 'maker_model', 'maker'])) {
       throw new ProviderHttpError(
